@@ -731,13 +731,17 @@ async function saveConfig() {
 
 /* ------------------------------------------------------------------- boot */
 async function refreshVoices() {
-  let voices = [];
-  try { voices = (await api("/api/voices")).voices || []; } catch (_) {}
+  let data = null;
+  try { data = await api("/api/voices"); } catch (_) {}
+  const voices = (data && data.voices) || [];
   const sel = $("#voiceSelect");
   sel.innerHTML = voices.map((v) => `<option value="${v}">${v}</option>`).join("") || `<option>am_michael</option>`;
-  const pref = sel.dataset.pref;
-  if (pref && voices.includes(pref)) sel.value = pref;
-  sel.dataset.pref = sel.value;
+  // 1) the user's saved pick (localStorage) wins;
+  // 2) otherwise the server's configured default (e.g. am_michael);
+  // 3) otherwise the first item.
+  const saved = localStorage.getItem("spsb_voice");
+  if (saved && voices.includes(saved)) sel.value = saved;
+  else if (data && data.selected && voices.includes(data.selected)) sel.value = data.selected;
 }
 
 async function updateStatusPill() {
@@ -843,7 +847,7 @@ async function init() {
   $("#configSave").onclick = saveConfig;
   $$("#configModal [data-close]").forEach((el) => (el.onclick = closeConfig));
   $("#clearLogBtn").onclick = () => { state.history = []; renderHistory(); };
-  $("#voiceSelect").onchange = () => {};
+  $("#voiceSelect").onchange = () => localStorage.setItem("spsb_voice", $("#voiceSelect").value);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { stopAudio(); return; }  // works even while typing
     if (e.target.tagName === "INPUT") return;

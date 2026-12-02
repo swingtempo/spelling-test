@@ -197,7 +197,12 @@ def words(categories: Optional[str] = None):
 
 @app.get("/api/voices")
 def voices():
-    return {"voices": tts.voices()}
+    return {
+        "voices": tts.voices(),
+        # The server's configured default (e.g. am_michael) — the front-end uses
+        # this when the user has no saved preference yet.
+        "selected": config.get().tts.kokoro.voice if config.get().tts.provider == "kokoro" else "",
+    }
 
 
 # ------------------------------------------------------------------ tts / stt
