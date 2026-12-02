@@ -57,8 +57,11 @@ def _default_config() -> Dict[str, Any]:
                 # Use "large-v3-turbo" for the most accurate (slower) results,
                 # or "small.en" / "base.en" for the fastest.
                 "model": "medium.en",
-                "device": "cpu",       # "cpu" | "cuda"
-                "compute_type": "int8",  # "int8" | "float16" | "float32"
+                # "auto" = use a CUDA GPU if one is present, otherwise CPU.
+                # Set "cuda" to force a GPU, "cpu" to force CPU.
+                "device": "auto",
+                # "auto" = float16 on CUDA / int8 on CPU (good speed + size balance).
+                "compute_type": "auto",
             },
             "openai": {
                 "base_url": "",
@@ -103,8 +106,8 @@ class TTSConfig:
 @dataclass
 class STTWhisper:
     model: str = "medium.en"
-    device: str = "cpu"
-    compute_type: str = "int8"
+    device: str = "auto"        # "auto" | "cpu" | "cuda"   (auto = CUDA if a GPU is present, else CPU)
+    compute_type: str = "auto"  # "auto" | "int8" | "float16" | "float32" (auto = f16 on CUDA, int8 on CPU)
 
 
 @dataclass

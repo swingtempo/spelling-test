@@ -646,8 +646,8 @@ async function loadConfigForm() {
       <div class="cfg-grid">
         ${s("Provider", "stt_provider", st.provider, [["whisper", "Whisper (built-in)"], ["openai", "OpenAI-compatible server"]])}
         ${s("Whisper model", "stt_whisper_model", st.whisper.model, whisperModels)}
-        ${s("Device", "stt_whisper_device", st.whisper.device, [["cpu","cpu"],["cuda","cuda"]])}
-        ${s("Compute type", "stt_whisper_compute_type", st.whisper.compute_type, [["int8","int8"],["float16","float16"],["float32","float32"]])}
+        ${s("Device", "stt_whisper_device", st.whisper.device, [["auto","auto — CUDA if a GPU is present, else CPU"],["cuda","cuda (NVIDIA GPU)"],["cpu","cpu"]])}
+        ${s("Compute type", "stt_whisper_compute_type", st.whisper.compute_type, [["auto","auto — f16 on CUDA, int8 on CPU"],["int8","int8"],["float16","float16"],["float32","float32"]])}
         ${f("OpenAI base_url", "stt_openai_base_url", st.openai.base_url, {full:true, placeholder:"https://api.openai.com/v1"})}
         ${f("OpenAI api_key", "stt_openai_api_key", "", {full:true, type:"password", placeholder:st.openai.api_key})}
         ${s("OpenAI model", "stt_openai_model", st.openai.model, [["whisper-1","whisper-1"],["whisper-1-2025-02-28","whisper-1-2025-02-28"]])}
@@ -753,8 +753,8 @@ async function init() {
   state.categories = data.categories.map((c) => ({ name: c, count: data.counts[c] }));
   state.selected = new Set(data.categories); // default: all
   renderDifficulty();
-  await reloadWords();
-  await refreshVoices();
+  await refreshVoices();   // before the first word plays: the dropdown must hold the saved voice
+  await reloadWords();     // (auto-play reads voiceSelect; a not-yet-loaded dropdown meant af_heart on word #1)
   updateStatusPill();
 
   $("#nextBtn").onclick = nextWord;

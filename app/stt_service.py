@@ -28,7 +28,46 @@ class STTService:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._whisper = None
-        self._whisper_model = None
+        self._whisper_key = None
+        self._resolved_device: Optional[str] = None
+
+    @staticmethod
+    def _cuda_available() -> bool:
+        """True if a CUDA GPU is actually usable by CTranslate2. On AMD (or a
+        CPU-only ctranslate2 install) this is False, so 'auto' safely falls
+        back to CPU instead of crashing."""
+        try:
+            import ctranslate2
+            return ctranslate2.get_cuda_device_count() > 0
+        except Exception:
+            return False
+
+    @classmethod
+    def resolve_whisper(cls, device: str, compute_type: str) -> Tuple[str, str]:
+        """Resolve 'auto' to concrete values; degrade to CPU if no CUDA GPU is
+        present (covers AMD, or a CPU-only ctranslate2 build).
+
+        On CUDA we default to int8: it loads on every NVIDIA GPU (Pascal through
+        Ampere), whereas float16 is faster but only on compute-capability >= 7.0
+        (Turing+) GPUs and is otherwise rejected by ctranslate2."""
+        if device == "auto":
+            device = "cuda" if cls._cuda_available() else "cpu"
+        elif device == "cuda" and not cls._cuda_available():
+            print("[whisper] device='cuda' requested but no CUDA GPU detected - falling back to CPU")
+            device = "cpu"
+        if compute_type in ("auto", ""):
+            compute_type = "int8"  # safe on CUDA (all archs) and on CPU
+        return device, compute_type
+
+    def device_in_use(self) -> Optional[str]:
+        """The device Whisper is (or will be) running on, for the health UI.
+        Before the model is loaded, report what's configured; after, the actual."""
+        cfg = config.get()
+        if cfg.stt.provider != "whisper":
+            return None
+        if self._whisper is not None:
+            return self._resolved_device or cfg.stt.whisper.device
+        return cfg.stt.whisper.device
 
     # -- audio decoding ------------------------------------------------------
     def decode_to_16k(self, data: bytes) -> np.ndarray:
@@ -69,15 +108,51 @@ class STTService:
 
     # -- Whisper -------------------------------------------------------------
     def _ensure_whisper(self, model: str, device: str, compute_type: str):
-        from faster_whisper import WhisperModel
-
-        if self._whisper is not None and self._whisper_model == model:
+        device, compute_type = self.resolve_whisper(device, compute_type)
+        key = (model, device, compute_type)
+        if self._whisper is not None and self._whisper_key == key:
+            self._resolved_device = device
             return self._whisper
         with self._lock:
-            if self._whisper is None or self._whisper_model != model:
-                self._whisper = WhisperModel(model, device=device, compute_type=compute_type)
-                self._whisper_model = model
+            if self._whisper is None or self._whisper_key != key:
+                m = self._build(model, device, compute_type)
+                # A CUDA model can load even when the runtime is broken (e.g. a
+                # missing cublas DLL). Verify inference actually runs before keeping it.
+                if device == "cuda" and not self._probe_inference(m):
+                    print("[whisper] CUDA inference failed at runtime; falling back to CPU int8")
+                    m = self._build(model, "cpu", "int8")
+                    device, compute_type = "cpu", "int8"
+                self._whisper = m
+                self._whisper_key = (model, device, compute_type)
+        self._resolved_device = device
         return self._whisper
+
+    def _build(self, model: str, device: str, compute_type: str):
+        from faster_whisper import WhisperModel
+
+        try:
+            return WhisperModel(model, device=device, compute_type=compute_type)
+        except Exception as exc:
+            if device == "cuda":
+                print(f"[whisper] CUDA model load failed ({compute_type}: {exc}); falling back to CPU int8")
+                return WhisperModel(model, device="cpu", compute_type="int8")
+            raise
+
+    @staticmethod
+    def _probe_inference(model) -> bool:
+        """Run one tiny (1s of silence) inference to confirm CUDA actually works."""
+        import numpy as np
+
+        try:
+            segs, _ = model.transcribe(
+                np.zeros(1600, dtype="float32"), beam_size=1, language="en", vad_filter=False
+            )
+            for _ in segs:
+                pass
+            return True
+        except Exception as exc:
+            print(f"[whisper] CUDA probe failed: {exc}")
+            return False
 
     def transcribe_whisper(self, data: bytes) -> Dict:
         cfg = config.get()

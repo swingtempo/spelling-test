@@ -96,6 +96,7 @@ def health():
             "provider": cfg.stt.provider,
             "configured": cfg.stt_configured,
             "model": cfg.stt.whisper.model if cfg.stt.provider == "whisper" else cfg.stt.openai.model,
+            **({"device": stt.device_in_use()} if cfg.stt.provider == "whisper" else {}),
         },
     }
 
