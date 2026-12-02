@@ -237,7 +237,7 @@ function startVoiceMonitor() {
   try { ctx.createMediaStreamSource(state.stream).connect(analyser); } catch (_) { return; }
   const data = new Uint8Array(analyser.fftSize);
   const THRESH = 0.06;      // speech-detection threshold (peak, 0..1)
-  const SILENCE_MS = 900;   // stop after this much quiet following speech
+  const SILENCE_MS = 2000;  // stop after this much quiet following speech
   let lastSpeech = 0, seen = false, timer = 0;
   const tick = () => {
     analyser.getByteTimeDomainData(data);
