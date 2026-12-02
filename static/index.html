@@ -59,19 +59,22 @@
       <div class="word-actions">
         <button id="listenBtn" class="btn primary">🔊 Listen to the word</button>
         <button id="revealBtn" class="btn ghost">👁 Reveal spelling</button>
-        <span id="wordMeta" class="word-meta"></span>
       </div>
     </section>
 
     <!-- Answer / record -->
     <section class="panel answer-card">
       <h2>Now say the word</h2>
-      <p class="hint">Tap record, then either <b>say the word</b> or <b>spell it letter by letter</b>. I'll listen and give you feedback.</p>
+      <p class="hint">Tap record, then either <b>say the word</b> or <b>spell it letter by letter</b> — or just <b>type it</b> below. I'll give you feedback.</p>
       <div class="record-row">
         <button id="recordBtn" class="btn record-btn">🎙 Record</button>
         <div id="recStatus" class="rec-status hidden">
           <span class="dot"></span><span id="recText">Recording…</span>
         </div>
+      </div>
+      <div class="type-row">
+        <input id="typeInput" type="text" autocomplete="off" placeholder="…or type the word / your spelling here" />
+        <button id="typeBtn" class="btn primary small">Check</button>
       </div>
       <div id="answerResult" class="answer-result hidden"></div>
     </section>

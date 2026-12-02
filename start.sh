@@ -32,6 +32,10 @@ echo "[setup] Installing dependencies (safe to re-run)..."
 echo "[setup] Ensuring model files are present..."
 "$PY" download_models.py
 
+# 3b. self-signed cert (enables the mic over HTTPS for remote users) ----
+echo "[setup] Ensuring self-signed certificate is present (idempotent)..."
+"$PY" make_cert.py
+
 # 4. configuration -------------------------------------------------------
 if [ ! -f config.json ]; then
   echo "[setup] Creating config.json from config.example.json"
@@ -56,5 +60,6 @@ fi
 # 6. run -----------------------------------------------------------------
 echo
 echo "[run] Starting Spelling Bee Studio"
-echo "     -> open http://localhost:8000   (mic only works on localhost/HTTPS)"
+echo "     -> the server picks https://localhost:8000 automatically (self-signed;"
+echo "     -> browsers show a one-time 'not private' warning, then the mic works)"
 "$PY" server.py

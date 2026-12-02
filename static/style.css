@@ -145,10 +145,11 @@ body {
 .word-display .letters { font-family: var(--serif); }
 .word-display .letter { display: inline-block; }
 .word-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center; }
-.word-meta { font-size: 13px; color: var(--ink-soft); }
 
 /* ---- answer ---- */
 .record-row { display: flex; align-items: center; gap: 18px; }
+.type-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.type-row input { flex: 1; }
 .rec-status { display: flex; align-items: center; gap: 10px; color: var(--red); font-weight: 600; }
 .rec-status .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--red); animation: blink 1s infinite; }
 @keyframes blink { 50% { opacity: .25; } }

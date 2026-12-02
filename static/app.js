@@ -96,9 +96,6 @@ function showWord() {
   $("#wordCategory").className = "badge " + w.category;
   $("#wordDisplay").textContent = blanks(w.word);
   $("#wordDisplay").classList.remove("revealed");
-  $("#wordMeta").textContent =
-    (w.pronunciation ? `·  ${w.pronunciation}` : "") +
-    (w.part_of_speech ? ` ·  ${w.part_of_speech}` : "");
   clearAnswerResult();
   clearAskResult();
   updateProgress();
@@ -141,12 +138,23 @@ function pickMime() {
   return "";
 }
 
+function setRecNotice(msg) {
+  $("#recStatus").classList.remove("hidden");
+  $("#recText").textContent = msg;
+  const input = $("#typeInput");
+  if (input) input.focus();
+}
+
 async function toggleRecord() {
   if (state.recorder && state.recorder.state === "recording") { stopRecording(); return; }
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    setRecNotice("Microphone is blocked on this origin (remote + plain HTTP) — type the word instead.");
+    return;
+  }
   try {
     state.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (e) {
-    alert("Microphone access denied. Please allow mic access and try again.");
+    setRecNotice("Microphone access denied — type the word instead.");
     return;
   }
   const mime = pickMime();
@@ -185,21 +193,32 @@ async function runAnswer(blob) {
     const fd = new FormData();
     fd.append("file", blob, "recording.webm");
     const sttRes = await api("/api/stt", { method: "POST", body: fd });
-    const transcript = (sttRes.text || "").trim();
+    await judgeAnswer((sttRes.text || "").trim(), { label: "Heard", blob });
+  } catch (e) {
+    setAnswerBusy("Answer failed: " + e.message);
+  }
+}
 
+/* Shared verdict pipeline — also used for typed answers (remote, no-mic). */
+async function judgeAnswer(transcript, { label = "Heard", blob = null } = {}) {
+  clearAnswerResult();
+  setAnswerBusy("Judging your answer…");
+  try {
+    const wrap = state.answerSlot;
     const verdictBox = document.createElement("div");
     verdictBox.className = "answer-result";
     verdictBox.innerHTML = `
       <div class="transcript-chip">
-        <span class="play" title="Play back your recording" data-play>▶</span>
-        <span><b>Heard:</b> ${escapeHtml(transcript || "(no speech detected)")}</span>
+        <span class="play" title="Play the word" data-play>▶</span>
+        <span><b>${label}:</b> ${escapeHtml(transcript || "(empty)")}</span>
       </div>
       <div class="verdict-wrap"></div>`;
-    const wrap = state.answerSlot;
     wrap.innerHTML = "";
     wrap.appendChild(verdictBox);
     wrap.classList.remove("hidden");
-    wrap.querySelector("[data-play]").onclick = () => playBlob(blob);
+    wrap.querySelector("[data-play]").onclick = blob
+      ? () => playBlob(blob)
+      : () => tts(state.currentWord.word, currentVoice()).then(playBlob).catch(() => {});
 
     // Interpret via LLM / heuristic
     const res = await api("/api/interpret", {
@@ -210,6 +229,14 @@ async function runAnswer(blob) {
   } catch (e) {
     setAnswerBusy("Answer failed: " + e.message);
   }
+}
+
+function submitTyped() {
+  const input = $("#typeInput");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  judgeAnswer(text, { label: "Typed" });
 }
 
 function renderVerdict(wrap, res) {
@@ -513,6 +540,8 @@ async function init() {
   $("#listenBtn").onclick = listenWord;
   $("#revealBtn").onclick = revealSpelling;
   $("#recordBtn").onclick = toggleRecord;
+  $("#typeBtn").onclick = submitTyped;
+  $("#typeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitTyped(); });
   $$(".ask-chip").forEach((c) => (c.onclick = () => askQuestion(c.dataset.q)));
   $("#freeAskBtn").onclick = askFree;
   $("#freeAskInput").addEventListener("keydown", (e) => { if (e.key === "Enter") askFree(); });

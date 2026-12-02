@@ -1,0 +1,4 @@
+# Hostnames that must always be covered by the certificate, no matter which
+# machine regenerates it. One per line; '#' starts a comment.
+elphael
+shoryuken-linux

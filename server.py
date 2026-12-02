@@ -44,6 +44,39 @@ def _warmup() -> None:
             print(f"[warmup] Kokoro warmup failed: {exc}")
 
 
+def _lan_ip() -> str | None:
+    """Best-effort LAN IP so remote users know where to connect."""
+    try:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:  # pragma: no cover
+        return None
+
+
+def _ssl_paths() -> tuple[str, str] | None:
+    """HTTPS config: SSL_CERTFILE/SSL_KEYFILE env vars win. Otherwise use
+    certs/server.crt, generating a self-signed one on the spot if it doesn't
+    exist yet (or has expired). Returns None only if generation is impossible."""
+    env_cert, env_key = os.environ.get("SSL_CERTFILE"), os.environ.get("SSL_KEYFILE")
+    if env_cert and env_key:
+        return env_cert, env_key
+    auto_cert = os.path.join(os.path.dirname(os.path.abspath(__file__)), "certs", "server.crt")
+    auto_key = os.path.join(os.path.dirname(os.path.abspath(__file__)), "certs", "server.key")
+    try:
+        import make_cert
+        make_cert.ensure()  # idempotent: only (re)generates if missing/expired
+    except Exception as exc:
+        print(f"[warn] could not generate a self-signed cert ({exc}); serving plain HTTP")
+        return None
+    if os.path.exists(auto_cert) and os.path.exists(auto_key):
+        return auto_cert, auto_key
+    return None
+
+
 def main() -> None:
     port = int(os.environ.get("PORT", "8000"))
     host = os.environ.get("HOST", "0.0.0.0")
@@ -56,17 +89,26 @@ def main() -> None:
     print(f"  STT : {cfg.stt.provider}"
           + (f"  ({cfg.stt.whisper.model})" if cfg.stt.provider == "whisper" else ""))
     print(f"  LLM : {'configured -> ' + cfg.llm.model if cfg.llm_configured else 'NOT configured (using CSV + heuristic fallback)'}")
-    print(f"  open: http://localhost:{port}")
+    ssl = _ssl_paths()
+    scheme = "https" if ssl else "http"
+    print(f"  open: {scheme}://localhost:{port}")
+    ip = _lan_ip()
+    if host == "0.0.0.0" and ip:
+        print(f"  remote: {scheme}://{ip}:{port}  (on 'shoryuken-linux')")
+        if ssl:
+            print("  mic: works on HTTPS - the first visit shows a 'not private' warning;")
+            print("       click Advanced -> Proceed once and it's fine.")
+        else:
+            print("  mic: blocked on plain HTTP - remote users can type their answer,")
+            print("       or run `python make_cert.py` once to enable the mic over HTTPS.")
     print("=" * 62)
     print("Tip: open the gear icon in the UI to configure TTS / STT / LLM.\n")
 
     threading.Thread(target=_warmup, daemon=True).start()
     kwargs = {}
-    # Optional self-hosted HTTPS (needed for remote mic access on a server).
-    if os.environ.get("SSL_CERTFILE") and os.environ.get("SSL_KEYFILE"):
-        kwargs["ssl_certfile"] = os.environ["SSL_CERTFILE"]
-        kwargs["ssl_keyfile"] = os.environ["SSL_KEYFILE"]
-        print(f"  using HTTPS (cert: {os.environ['SSL_CERTFILE']})")
+    if ssl:
+        kwargs["ssl_certfile"], kwargs["ssl_keyfile"] = ssl
+        print(f"  using HTTPS (cert: {ssl[0]})")
     uvicorn.run(f"app.main:app", host=host, port=port,
                 log_level="warning", reload=False, **kwargs)
 

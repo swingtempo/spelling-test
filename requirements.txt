@@ -22,5 +22,8 @@ faster-whisper==1.2.1
 # --- LLM client (openai-compatible) --------------------------------------
 openai==3.62.0
 
+# --- Self-signed TLS certificate (make_cert.py) --------------------------
+cryptography==51.0.0
+
 # --- Model download helper -----------------------------------------------
 huggingface_hub>=2.5.0

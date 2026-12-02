@@ -26,6 +26,9 @@ echo [setup] Installing dependencies (safe to re-run)...
 echo [setup] Ensuring model files are present...
 %PY% download_models.py || goto :err
 
+echo [setup] Ensuring self-signed certificate is present (idempotent)...
+%PY% make_cert.py || goto :err
+
 if not exist config.json (
     echo [setup] Creating config.json from config.example.json
     copy config.example.json config.json >nul
@@ -39,7 +42,8 @@ echo [check] Verifying the stack...
 
 echo.
 echo [run] Starting Spelling Bee Studio
-echo       -^> open http://localhost:8000   (mic only works on localhost/HTTPS)
+echo       -^> the server picks HTTPS automatically (self-signed; one 'not private'
+echo       -^> warning in the browser, then the mic works for remote users too)
 %PY% server.py
 goto :eof
 

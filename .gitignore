@@ -9,6 +9,11 @@ __pycache__/
 # Downloaded models (re-fetch with `python download_models.py`)
 models/
 
+# Self-signed cert is generated at startup (make_cert.py); track only the
+# list of hostnames it must always cover.
+certs/*
+!certs/extra_hosts.txt
+
 # Live config holds secrets (API keys) -- keep out of VCS.
 # Ship a template instead: config.example.json
 config.json

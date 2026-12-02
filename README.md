@@ -17,6 +17,7 @@ Difficult).
 | Pick one or more difficulty levels | Filters the word list (defaults to **all**) |
 | Tap **🔊 Listen** | Reads the word aloud with natural, correctly-pronounced English (Kokoro) |
 | Tap **🎙 Record** and say/spell the word | Transcribes you (Whisper), then an LLM decides if you got it right and gives feedback |
+| **Type** your spelling instead | Works everywhere — including remote, plain-HTTP browsers that can't access the mic |
 | Tap **📖 Definition / 🔤 Part of speech / 🌍 Origin / 💬 Example** | Asks the LLM (grounded in the CSV) and explains the word |
 | Type any question + **Ask** | Free-form LLM answer about the word |
 
@@ -35,9 +36,12 @@ venv\Scripts\pip install -r requirements.txt        # Windows
 # 2. Download the TTS + STT model files (one-time; ~350 MB)
 venv\Scripts\python download_models.py
 
-# 3. Run
+# 3. Create the self-signed TLS certificate (one-time; enables the mic remotely)
+venv\Scripts\python make_cert.py
+
+# 4. Run
 venv\Scripts\python server.py
-#   -> open http://localhost:8000
+#   -> open https://localhost:8000   (browsers warn once: click Advanced -> Proceed)
 ```
 
 Or just run the launcher — it does **all** of the above in one shot
@@ -54,9 +58,15 @@ To re-verify a setup any time (e.g. after changing config or moving machines):
 venv/bin/python check.py     # TTS + STT required, LLM optional
 ```
 
-> **Note:** the microphone only works on a *secure* origin. Use
-> `http://localhost:8000` (localhost is a secure context). If you open it over a
-> LAN IP, the browser will block mic access — see [Deploying to a Linux server](#deploying-to-a-linux-server).
+> **Note:** the microphone only works on a *secure* origin. With the
+> self-signed certificate the server serves **HTTPS** automatically, so the mic
+> works on `localhost` *and* for remote users (one "not private" warning on
+> first visit; remote users without HTTPS can **type** their answer instead) —
+> see [Running remotely](#running-remotely-self-signed-https--the-default-no-extra-work).
+>
+> The word card shows **only the word** (blanks to fill). Part of speech and
+> pronunciation are *not* shown up front — tap the **🔤 Part of speech** chip (or
+> ask in the free box) when you want that information.
 
 ---
 
@@ -136,9 +146,10 @@ file) and restart.
 ## Deploying to a Linux server
 
 On a fresh box, **`./start.sh` does the entire job** — it creates the venv,
-installs dependencies, downloads the ~350 MB of models, creates `config.json`
-from the template, runs the self-check, and starts the server. It is idempotent,
-so you can re-run it any time. All it needs is `python3` (3.10+).
+installs dependencies, downloads the ~350 MB of models, generates the
+self-signed certificate, creates `config.json` from the template, runs the
+self-check, and starts the server (which serves **HTTPS** automatically). It is
+idempotent, so you can re-run it any time. All it needs is `python3` (3.10+).
 
 ```bash
 git clone <your-repo> && cd <your-repo>
@@ -156,22 +167,42 @@ git clone <your-repo> && cd <your-repo>
 The app is fully usable (listen + say + get a built-in judgment) without the LLM;
 the LLM just makes feedback and explanations much richer.
 
-### Mic access over a network (important)
+### Running remotely (self-signed HTTPS — the default, no extra work)
 
-Browsers only expose the microphone on a **secure origin**. `localhost` is always
-secure, but a remote IP over plain HTTP is **not** — the **🎙 Record** button will
-do nothing there. Pick one:
+The launcher (`./start.sh` / `start.bat`) runs `python make_cert.py`, and the
+server **also generates the cert itself at startup if it doesn't exist**
+(and regenerates it if it ever expires) — so the app serves
+`https://0.0.0.0:8000` with zero certificate configuration.
 
-* **Reverse proxy with TLS** (recommended) — put the app behind Caddy/nginx with
-  a real cert, e.g. Caddy:
+The cert covers `localhost`, `127.0.0.1`, the machine's hostname and FQDN,
+`*.local`, `*.localdomain`, `*.lan`, and the machine's current LAN IP, valid
+for 10 years — so `localhost`, `shoryuken-linux`, `shoryuken-linux.local`,
+and the LAN IP all validate. (No cert can cover *every* possible name; if you
+need an extra one: `python make_cert.py somename`, and `--force` regenerates
+after a LAN-IP change.)
+
+On first visit, the browser shows a **"Your connection is not private"** warning
+(self-signed = not a public CA). Click **Advanced → Proceed** **once** and the
+site is remembered as trusted. Because the origin is now HTTPS, **the mic works
+on every device on your network**.
+
+**If you'd rather not do HTTPS at all:** plain HTTP still works for everything
+except the mic — remote users can **type** their answer instead (same judging
+pipeline).
+
+> This app has **no authentication** — keep it on a trusted network.
+
+<details><summary><b>Alternative: a real certificate (only if you want zero warnings)</b></summary>
+
+* **Reverse proxy with TLS** — put the app behind Caddy/nginx with a real cert:
   ```caddy
   spelling.example.com {
       reverse_proxy 127.0.0.1:8000
   }
   ```
-* **Self-signed HTTPS** — `python server.py` reads `SSL_CERTFILE`/`SSL_KEYFILE`
-  (see below); the browser will warn once.
-* **localhost only** — fine for a single machine, not for remote users.
+* **Env override** — `SSL_CERTFILE`/`SSL_KEYFILE` always take precedence over
+  the auto-detected `certs/server.crt`.
+</details>
 
 ### GPU (optional, much faster STT)
 
@@ -208,16 +239,20 @@ sudo systemctl enable --now spellingbee
 ```
 
 `server.py` binds `0.0.0.0:8000` by default; override with `HOST` / `PORT` env vars.
-If you use the `SSL_CERTFILE` / `SSL_KEYFILE` env vars, uvicorn serves HTTPS.
+The server auto-detects `certs/server.crt` (generated by `make_cert.py`, which
+the launcher runs) and serves HTTPS; `SSL_CERTFILE` / `SSL_KEYFILE` env vars
+override the auto-detected cert if you want a different one.
 
 ---
 
 ## Architecture
 
 ```
-server.py            entrypoint (uvicorn) + model warmup
+server.py            entrypoint (uvicorn) + model warmup + auto-HTTPS
+certs/               self-signed cert (generated by make_cert.py)
 config.json          live configuration (TTS / STT / LLM)
 download_models.py   one-time model downloader
+make_cert.py         one-time self-signed TLS certificate (10-year validity)
 spelling_list.csv    the words
 app/
   config.py          config loading (file + env), redaction, persistence
@@ -245,7 +280,12 @@ models/kokoro/       Kokoro model.onnx + voices-v1.0.bin
 * **TTS 500 "model not found"** → run `python download_models.py`.
 * **First "record" is slow** → the Whisper model loads on first use (warmup
   thread preloads it at startup).
-* **No mic in the browser** → open via `localhost` (or HTTPS).
+* **No mic in the browser** → open via `localhost` (or HTTPS), or **type** the
+  answer instead (works on any origin).
+* **"Your connection is not private"** on first visit → that's the self-signed
+  cert doing its job; click **Advanced → Proceed** once and the browser
+  remembers the site as trusted.
+* **Cert expired / machine's IP changed** → `python make_cert.py --force`.
 * **Wrong accent/voice** → pick a different Kokoro voice in Settings.
 * **Switch to a remote TTS/STT** → set the provider to `openai` in Settings and
   fill in the base URL / key; the built-in model is only used when the
