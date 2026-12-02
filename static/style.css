@@ -139,6 +139,7 @@ body {
 .word-display {
   font-family: var(--serif); font-size: clamp(38px, 8vw, 64px); font-weight: 700;
   text-align: center; margin: 18px 0; letter-spacing: .02em; line-height: 1.1;
+  min-height: 1.1em; /* keeps its layout slot even while blank */
   background: linear-gradient(90deg,#3a2b78,var(--accent) 60%, var(--accent-2));
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }

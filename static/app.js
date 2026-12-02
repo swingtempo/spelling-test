@@ -104,9 +104,6 @@ async function reloadWords() {
 }
 
 /* ------------------------------------------------------------------ word ui */
-function blanks(word) {
-  return word.split("").map((ch) => (/\s/.test(ch) ? " " : "_")).join(" ");
-}
 
 function showWord(autoPlay = false) {
   if (!state.words.length) {
@@ -118,7 +115,9 @@ function showWord(autoPlay = false) {
   state.revealed = false;
   $("#wordCategory").textContent = w.category;
   $("#wordCategory").className = "badge " + w.category;
-  $("#wordDisplay").textContent = blanks(w.word);
+  // No placeholder letters: the word's length must not be hinted at. The
+  // learner hears the word (TTS); the display stays blank until revealed.
+  $("#wordDisplay").textContent = "";
   $("#wordDisplay").classList.remove("revealed");
   clearAnswerResult();
   clearAskResult();
@@ -833,7 +832,6 @@ async function init() {
   $("#shuffleBtn").onclick = shuffleWords;
   $("#listenBtn").onclick = listenWord;
   $("#espeakBtn").onclick = listenEspeak;
-  $("#revealBtn").onclick = revealSpelling;
   $("#recordBtn").onclick = toggleRecord;
   $("#typeBtn").onclick = submitTyped;
   $("#typeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitTyped(); });

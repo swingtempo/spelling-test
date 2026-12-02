@@ -37,7 +37,17 @@ def _warmup() -> None:
         except Exception as exc:  # pragma: no cover
             print(f"[warmup] Whisper warmup failed: {exc}")
     elif resolved == "whisper_cpp":
-        print("[warmup] using whisper.cpp (Vulkan/CUDA/CPU) - no model warmup needed")
+        from app.whisper_cpp_lib import WhisperCppLib, WhisperCppLibUnavailable
+        if WhisperCppLib._bridge_path() is not None:
+            try:
+                from app.whisper_cpp_service import whisper_cpp
+                print(f"[warmup] loading whisper.cpp model '{cfg.stt.whisper_cpp.model}' (in-process, stays resident) ...")
+                whisper_cpp_lib_warmup(cfg)
+                print("[warmup] whisper.cpp ready.")
+            except WhisperCppLibUnavailable as exc:
+                print(f"[warmup] whisper.cpp (in-process) unavailable ({exc}); will use the CLI binary")
+        else:
+            print("[warmup] using the whisper.cpp CLI (no bridge built) - no model warmup")
     if cfg.tts.provider == "kokoro":
         try:
             print(f"[warmup] loading Kokoro model ...")
@@ -45,6 +55,14 @@ def _warmup() -> None:
             print("[warmup] Kokoro ready.")
         except Exception as exc:  # pragma: no cover
             print(f"[warmup] Kokoro warmup failed: {exc}")
+
+
+def whisper_cpp_lib_warmup(cfg) -> None:
+    """Load the whisper.cpp model once (in-process) so the first request is fast."""
+    from app.whisper_cpp_lib import whisper_cpp_lib
+    from app.whisper_cpp_service import whisper_cpp
+    audio = __import__("numpy").zeros(1600, dtype="float32")  # 0.1 s of silence
+    whisper_cpp_lib.transcribe(str(whisper_cpp._model_path()), audio, language=cfg.stt.whisper_cpp.language or "en")
 
 
 def _lan_ip() -> str | None:

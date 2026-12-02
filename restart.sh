@@ -22,6 +22,7 @@ fi
 sleep 3
 
 echo "Starting server.py (HTTPS on https://localhost:${PORT}) ..."
+export PYTHONUNBUFFERED=1   # nohup > log: keep the [warmup] lines live
 nohup "$PY" server.py > server.log 2>&1 &
 disown 2>/dev/null || true
 PID=$!

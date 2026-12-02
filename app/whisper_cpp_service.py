@@ -1,14 +1,19 @@
 """Optional Whisper via ``whisper.cpp`` (ggml) — Vulkan / CUDA / CPU.
 
-On the target machine (e.g. an AMD-GPU Linux box) ``start.sh`` builds
-whisper.cpp with ``-DGGML_VULKAN=1`` and drops the CLI + model into
-``models/whisper_cpp/``. This provider runs that CLI on a 16-bit WAV and reads
-the transcript.
+Two modes (the in-process one is preferred):
 
-It is used only when ``stt.provider == "whisper_cpp"``. When the binary or
-model is missing (or a run fails) it raises ``WhisperCppUnavailable``; the
-caller (``stt_service``) then falls back to the built-in faster-whisper on CPU,
-so the app never breaks.
+* **In-process** (default when the bridge is built): the model is loaded ONCE
+  into a resident context via a tiny C shim (``native/whisper_bridge.c`` →
+  ``whisper_bridge.so``), and each request runs ``whisper_full_with_state`` on
+  a pooled state. No per-request process spawn, no model reload.
+* **CLI** (fallback): the one-shot ``whisper-cli`` binary on a 16-bit WAV —
+  used when the bridge is missing or a run fails (it reloads the model on
+  every run).
+
+It is used when ``stt.provider == "whisper_cpp"`` (or ``auto`` and the bridge
+is built). When the backend is unavailable entirely, the caller
+(``stt_service``) falls back to the built-in faster-whisper, so the app never
+breaks.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from .config import ROOT, config
+from .whisper_cpp_lib import WhisperCppLib, WhisperCppLibUnavailable, whisper_cpp_lib
 
 
 class WhisperCppUnavailable(RuntimeError):
@@ -52,6 +58,10 @@ class WhisperCppService:
         return self._resolve_binary(), d / wc.model
 
     def is_available(self) -> bool:
+        """In-process lib (bridge present) preferred; the CLI binary + model
+        as a fallback (one-shot, reloads the model on every run)."""
+        if WhisperCppLib._bridge_path() is not None:
+            return True
         binary, model = self._paths()
         return binary is not None and model.exists()
 
@@ -101,6 +111,70 @@ class WhisperCppService:
 
     # -- public API --------------------------------------------------------
     def transcribe(self, data: bytes) -> Dict:
+        """Transcribe an upload. Preferred path: the in-process whisper.cpp
+        library (model loaded once, kept resident). If the bridge is missing
+        or the run fails, fall back to the one-shot CLI binary."""
+        cfg = config.get()
+        wc = cfg.stt.whisper_cpp
+        if WhisperCppLib._bridge_path() is not None:
+            try:
+                audio = self._audio_to_16k_float(data)
+                res = whisper_cpp_lib.transcribe(
+                    str(self._model_path()), audio, language=wc.language or "en",
+                    n_threads=wc.threads, beam_size=5,
+                )
+                info = whisper_cpp_lib.system_info()
+                self._last_device = WhisperCppLib.detect_backend(info, whisper_cpp_lib.backends())
+                self._last_gpu_index = None
+                return {
+                    "text": res["text"],
+                    "language": wc.language or "en",
+                    "backend": "whisper.cpp (in-process)",
+                    "device": self._last_device,
+                    "model": wc.model,
+                    "system_info": info,
+                }
+            except WhisperCppLibUnavailable as exc:
+                print(f"[stt] in-process whisper.cpp failed ({exc}); trying the CLI binary")
+        return self._transcribe_cli(data)
+
+    def _model_path(self) -> Path:
+        return self._dir() / config.get().stt.whisper_cpp.model
+
+    @staticmethod
+    def _audio_to_16k_float(data: bytes) -> "np.ndarray":
+        """Decode to a 16 kHz mono float32 array (whisper.cpp's input format)."""
+        import av
+        import numpy as np
+
+        with av.open(io.BytesIO(data), mode="r") as container:
+            if not container.streams.audio:
+                raise ValueError("No audio stream in the uploaded file")
+            stream = container.streams.audio[0]
+            frames = []
+            for f in container.decode(audio=0):
+                raw = f.to_ndarray()
+                mono = raw.mean(axis=0) if raw.ndim == 2 else raw
+                mono = mono.astype("float32")
+                if raw.dtype == np.int16:
+                    mono = mono / 32768.0
+                elif raw.dtype == np.int32:
+                    mono = mono / 2147483648.0
+                elif raw.dtype == np.uint8:
+                    mono = (mono - 128.0) / 128.0
+                frames.append(mono)
+            if not frames:
+                raise ValueError("Could not decode audio")
+        arr = np.concatenate(frames, axis=0)
+        if arr.size == 0:
+            raise ValueError("Decoded audio is empty")
+        if stream.rate != 16000:
+            n = int(len(arr) * 16000 / stream.rate)
+            arr = np.interp(np.linspace(0, len(arr) - 1, n), np.arange(len(arr)), arr)
+        return arr.astype(np.float32)
+
+    # -- CLI fallback (one-shot; reloads the model on every run) ------------
+    def _transcribe_cli(self, data: bytes) -> Dict:
         binary, model = self._paths()
         if binary is None:
             raise WhisperCppUnavailable(

@@ -225,8 +225,11 @@ class STTService:
             out["device"] = self.device_in_use()
         elif resolved == "whisper_cpp":
             out["model"] = cfg.stt.whisper_cpp.model
+            from .whisper_cpp_lib import WhisperCppLib
+            mode = "in-process (model resident)" if WhisperCppLib._bridge_path() is not None else "CLI"
+            last = whisper_cpp.last_run()
             out["device"] = (
-                "vulkan/cuda/cpu (auto)"
+                f"{last.get('device') or 'auto'} via {mode}"
                 if whisper_cpp.is_available()
                 else "not built (falls back to faster-whisper)"
             )

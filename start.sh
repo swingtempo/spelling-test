@@ -78,6 +78,15 @@ if command -v cmake >/dev/null 2>&1 && command -v git >/dev/null 2>&1 \
   else
     echo "        whisper.cpp build incomplete; the app will use faster-whisper (CPU)."
   fi
+  # In-process bridge (preferred STT path: the model stays loaded, no per-request
+  # process spawn). Built next to the whisper/ggml libs with RUNPATH=$ORIGIN.
+  if [ -f native/whisper_bridge.c ] && [ -f "$WCPP/build/bin/libwhisper.so" ]; then
+    g++ -O2 -shared -fPIC -I "$WCPP/include" -I "$WCPP/ggml/include" \
+        native/whisper_bridge.c -o "$WCPP/build/bin/whisper_bridge.so" \
+        -L "$WCPP/build/bin" -lwhisper -Wl,-rpath,'$ORIGIN' 2>/dev/null \
+      && echo "        whisper bridge ready (in-process whisper.cpp)" \
+      || echo "        bridge build failed; the app will use the whisper.cpp CLI"
+  fi
 else
   echo "        cmake/git/compiler not all present - skipping whisper.cpp (app uses faster-whisper CPU)."
 fi
