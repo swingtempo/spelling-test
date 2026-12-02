@@ -8,11 +8,11 @@ PY="./venv/bin/python"
 [ -f "$PY" ] || PY="./venv/Scripts/python"
 [ -f "$PY" ] || PY="python3"
 
-# Stop anything already listening on the port.
+# Stop anything already listening on the port (shared logic lives in kill.sh).
 PORT="${PORT:-8000}"
 echo "Stopping existing server on port $PORT (if any)..."
-# Kill by the port's owning python process (best-effort across Windows/Linux).
-if command -v tasklist >/dev/null 2>&1; then
+if [ -f kill.sh ]; then bash kill.sh
+elif command -v tasklist >/dev/null 2>&1; then
   for pid in $(tasklist 2>/dev/null | grep -iE "python" | awk '{print $2}'); do
     taskkill //F //PID "$pid" >/dev/null 2>&1 || true
   done
