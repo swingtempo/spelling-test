@@ -16,12 +16,36 @@ Difficult).
 |-----|---------|
 | Pick one or more difficulty levels | Filters the word list (defaults to **all**) |
 | Tap **🔊 Listen** | Reads the word aloud with natural, correctly-pronounced English (Kokoro) |
-| Tap **🎙 Record** and say/spell the word | Transcribes you (Whisper), then an LLM decides if you got it right and gives feedback |
-| **Type** your spelling instead | Works everywhere — including remote, plain-HTTP browsers that can't access the mic |
-| Tap **📖 Definition / 🔤 Part of speech / 🌍 Origin / 💬 Example** | Asks the LLM (grounded in the CSV) and explains the word |
-| Type any question + **Ask** | Free-form LLM answer about the word |
+| Tap **🎙 Talk** and say/spell the word | Transcribes you (Whisper), then an LLM decides if you got it right and gives feedback — spoken aloud |
+| **Type** your spelling, **or a question**, + **Send** | Works everywhere — including remote, plain-HTTP browsers that can't access the mic. While any audio plays the button becomes **⏹ Stop** |
+| Tap **📖 Definition / 🔤 Part of speech / 🌍 Origin / 💬 Example sentence** | The LLM answers and the app **reads the answer out loud** (TTS only — no text on screen, so the spelling is never revealed) |
 
 Everything runs **locally** except the optional LLM, so it works with no API keys.
+
+> **Speech-only answers by design:** every answer to a word question (definition,
+> part of speech, origin, example, or any free-form question) is *spoken*
+> rather than shown. The learner relies on their ears, so the spelling is never
+> leaked on screen.
+
+---
+
+## How a session works
+
+Built for **kids' spelling-bee practice**: the screen never shows the answer —
+everything the app teaches comes out of the speaker.
+
+1. **Listen** — the app reads the word (or you tap 🔊 again to replay it).
+2. **Say it** — tap **🎙 Talk**, say the word, spell it letter by letter, then
+   say it again. The app stops listening automatically when you stop talking,
+   transcribes you, and judges the spelling.
+3. **Get feedback** — the verdict (correct / not quite + why) is shown *and*
+   spoken. While any audio plays, **Send** becomes **⏹ Stop**.
+4. **Learn** — tap a chip (Definition / Part of speech / Origin / Example
+   sentence) or just *ask* by voice or type ("what's the definition?", "is
+   this a noun?") — the answer is spoken by TTS only, never written on screen.
+
+No mic? Type the word, the spelling, or a question into the input and hit
+**Send** — the same judging/answering pipeline runs.
 
 ---
 
@@ -65,8 +89,9 @@ venv/bin/python check.py     # TTS + STT required, LLM optional
 > see [Running remotely](#running-remotely-self-signed-https--the-default-no-extra-work).
 >
 > The word card shows **only the word** (blanks to fill). Part of speech and
-> pronunciation are *not* shown up front — tap the **🔤 Part of speech** chip (or
-> ask in the free box) when you want that information.
+> pronunciation are *not* shown up front — tap the **🔤 Part of speech** chip
+> (or ask in the type box / say it out loud) and the app will *read* the answer
+> to you; it is never written on screen.
 
 ---
 
@@ -121,6 +146,15 @@ persists to `config.json`), or with environment variables.
 Any **OpenAI-compatible** `POST /chat/completions` server — OpenAI, Groq,
 Mistral, **Ollama**, vLLM, etc.
 
+Word questions (the Definition / Part of speech / Origin / Example sentence
+chips, voice questions, and typed questions) are **all** routed to the LLM,
+which is given the curated CSV row with hard rules: if the question asks for
+the definition, part of speech, language of origin, or example sentence, the
+model must reply with that value **verbatim** — never from its own knowledge
+and never rephrased. Thinking / chain-of-thought is explicitly disabled
+(`reasoning_effort: "none"`, `thinking: {"type": "disabled"}` plus prompt
+instructions) so answers come back directly.
+
 ```json
 { "llm": { "base_url": "https://api.openai.com/v1", "api_key": "sk-...", "model": "gpt-4o-mini" } }
 ```
@@ -128,9 +162,9 @@ Mistral, **Ollama**, vLLM, etc.
 **Ollama example** (no key needed): `base_url` = `http://localhost:11434/v1`,
 `model` = `llama3.1`.
 
-> **If no LLM is configured, the app still works:** the curated CSV fields are
-> shown directly and a built-in judge compares the transcript to the target word.
-> An LLM simply makes the feedback and explanations much richer.
+> **If no LLM is configured, the app still works:** the curated definition is
+> read directly from the CSV and a built-in judge compares the transcript to
+> the target word. An LLM simply makes the feedback and explanations much richer.
 
 ### Environment overrides
 

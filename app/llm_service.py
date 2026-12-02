@@ -7,15 +7,18 @@ Used for two things:
 2. **Ask** -- answer student questions about a word (definition, part of
    speech, language of origin, example sentence, or a free-form question).
 
-   The four core facts (definition, part of speech, language of origin,
-   example sentence) are ALWAYS served verbatim from the curated CSV --
-   the model never answers them from its own knowledge, not even for
-   free-form questions that ask for those facts.
+   The whole curated CSV row is handed to the model, with a HARD RULE: if the
+   question asks for the definition, part of speech, language of origin, or
+   example sentence, the model must reply with that value VERBATIM -- it never
+   answers those from its own knowledge, and it never reuses those values for
+   anything else.
 
 The model is any OpenAI-compatible ``POST /chat/completions`` server
-(OpenAI, Groq, Mistral, Ollama, vLLM, ...). If no model is configured, the
-app degrades gracefully: it serves the curated CSV fields directly and uses a
-light-weight heuristic for the spelling judgment, so the app still works
+(OpenAI, Groq, Mistral, Ollama, vLLM, ...). Thinking / chain-of-thought is
+explicitly disabled (``reasoning_effort: "none`` / ``thinking: disabled`` plus
+prompt instructions), so answers come back directly. If no model is configured,
+the app degrades gracefully: it serves the curated CSV definition directly and
+uses a light-weight heuristic for the spelling judgment, so the app still works
 end-to-end without an external LLM.
 """
 
@@ -52,6 +55,11 @@ class LLMService:
             "messages": messages,
             "temperature": temperature if temperature is not None else cfg.llm.temperature,
             "max_tokens": max_tokens or cfg.max_tokens() if hasattr(cfg, "max_tokens") else cfg.llm.max_tokens,
+            # No thinking / no chain-of-thought: disable reasoning output so the
+            # model replies directly (OpenAI: reasoning_effort, vLLM/Grok-style:
+            # thinking). Unknown parameters are ignored by servers that lack them.
+            "reasoning_effort": "none",
+            "thinking": {"type": "disabled"},
         }
         headers = {}
         if cfg.llm.api_key:
@@ -205,61 +213,57 @@ Return ONLY this JSON object (no prose, no code fences):
         """Answer a structured question about a word.
 
         ``question`` is one of: ``definition``, ``part_of_speech``,
-        ``language_of_origin``, ``example_sentence``.
-
-        Every one of these is served **verbatim from the curated CSV** —
-        the model is never allowed to paraphrase, expand, or invent (e.g.
-        its own example sentences or etymologies).
+        ``language_of_origin``, ``example_sentence``. The curated row is handed
+        to the LLM, which must reply VERBATIM with the matching column value.
         """
-        direct = _direct_answer(word, question)
-        if direct:
-            return {"answer": direct, "source": "csv", "question": question}
-        return {
-            "answer": f"I don't have that for \"{word.word}\" yet.",
-            "source": "csv",
-            "question": question,
-        }
+        return self._ask_llm(word, question)
 
     def ask_free(self, word: Word, question_text: str) -> Dict[str, Any]:
         """Answer a free-form question about a word.
 
-        If the question asks for one of the core facts (definition, part of
-        speech, language of origin, example sentence), the answer is served
-        **verbatim from the curated CSV** -- the model is not allowed to
-        answer those from its own knowledge. Only genuinely other questions
-        go to the LLM.
+        The curated row is handed to the LLM. If the question asks for the
+        definition, part of speech, language of origin, or example sentence,
+        the LLM must reply with that value **verbatim** -- it is not allowed to
+        answer those from its own knowledge, and it must not reuse those values
+        for anything else.
         """
-        kind = _classify_fact_question(question_text)
-        if kind:
-            direct = _direct_answer(word, kind)
-            if direct:
-                return {"answer": direct, "source": "csv", "question": kind, "matched": question_text}
+        return self._ask_llm(word, question_text)
+
+    def _ask_llm(self, word: Word, question_text: str) -> Dict[str, Any]:
         llm = self._chat(
-            self._free_messages(word, question_text), temperature=0.4, max_tokens=500
+            self._ask_messages(word, question_text), temperature=0.4, max_tokens=500
         )
         if llm is None:
             return {
                 "answer": (
-                    "I don't have an LLM configured, so I can only share the "
-                    "curated data: " + _direct_answer(word, "definition")
+                    f"Definition of {word.word}... {word.definition or 'n/a'}"
                 ),
                 "source": "csv",
                 "question": question_text,
             }
         return {"answer": llm.strip(), "source": "llm", "question": question_text}
 
-    def _free_messages(self, word: Word, question_text: str) -> List[Dict]:
+    def _ask_messages(self, word: Word, question_text: str) -> List[Dict]:
         system = (
-            "You are a helpful language coach. Answer the student's question about "
-            "the word, grounded in the data provided and expanded with your own "
-            "knowledge where the data is silent. Keep it to 2-5 sentences.\n"
-            "HARD RULE: for the definition, part of speech, language of origin, "
-            "or example sentence, you may only quote the values given below "
-            "VERBATIM. Never define the word, give an etymology, or give an "
-            "example sentence from your own knowledge -- only the provided data."
+            "You are a helpful language coach. A single row of curated data about a "
+            "word is given below, and you must answer the student's question.\n"
+            "HARD RULES:\n"
+            "1. If the question asks for the definition, the part of speech, the "
+            "language of origin, or the example sentence, reply with that exact "
+            "value VERBATIM and nothing else. Do not rephrase, reword, frame, or "
+            "add to it.\n"
+            "2. The provided definition, language of origin, and example sentence are "
+            "ONLY for answering a question about that specific item. Never quote, "
+            "paraphrase, or reuse them for anything else.\n"
+            "3. Never give a definition, an etymology, a language of origin, or an "
+            "example sentence from your own knowledge -- if the data does not "
+            "contain it, say you don't have it yet.\n"
+            "4. Keep any answer to 2-5 sentences and answer directly.\n"
+            "5. NO THINKING: do not output any thinking, chain-of-thought, or "
+            "reasoning. Answer immediately and only."
         )
         user = (
-            f"Word: \"{word.word}\"\n"
+            f"Curated data for word: \"{word.word}\"\n"
             f"- Part of speech: {word.part_of_speech or 'n/a'}\n"
             f"- Definition: {word.definition or 'n/a'}\n"
             f"- Language of origin: {word.language_of_origin or 'n/a'}\n"
@@ -268,51 +272,6 @@ Return ONLY this JSON object (no prose, no code fences):
             f"Student's question: {question_text}"
         )
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
-
-
-# Free-form questions that are really asking for one of the core facts.
-# Checked most-specific first; a match means the CSV column is served verbatim
-# instead of the model answering from its own knowledge.
-_FACT_PATTERNS = [
-    ("example_sentence", re.compile(
-        r"\bexample\b|example sentence|in a sentence|sentence using|use it in "
-        r"a sentence|show me a sentence", re.I)),
-    ("language_of_origin", re.compile(
-        r"\borigin(s|al)?\b|etymolog|where does (it|this|the word) come from|"
-        r"what (language|word) (is|does|came)|from what language|language of "
-        r"origin|comes from|derived from|borrowed from", re.I)),
-    ("part_of_speech", re.compile(
-        r"\bpart of speech\b|\b(noun|verb|adjective|adverb)\b|what kind of word|"
-        r"grammatical", re.I)),
-    ("definition", re.compile(
-        r"\bdefinition\b|what does \w+ mean|what's (the|a) definition|\bmean(s|ing)?\b|"
-        r"\bmeaning\b|\bdefine\b", re.I)),
-]
-
-
-def _classify_fact_question(question_text: str) -> Optional[str]:
-    for kind, rx in _FACT_PATTERNS:
-        if rx.search(question_text or ""):
-            return kind
-    return None
-
-
-def _direct_answer(word: Word, question: str) -> str:
-    if question == "definition":
-        # A period (not a colon) — TTS reads a colon awkwardly; a period gives
-        # a natural pause between the word and its definition.
-        return f"Definition of {word.word}... {word.definition}"
-    # Verbatim curated values in a short frame sentence (the values themselves
-    # are never altered or invented).
-    if question == "part_of_speech":
-        article = "an" if word.part_of_speech and word.part_of_speech[0].lower() in "aeiou" else "a"
-        return f"This is {article} {word.part_of_speech}."
-    if question == "language_of_origin":
-        return f"The language of origin is: {word.language_of_origin}."
-    if question == "example_sentence":
-        return word.example_sentence
-    return ""
-
 
 # ---------------------------------------------------------------- helpers
 def _normalize(text: str) -> str:
