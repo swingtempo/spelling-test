@@ -176,8 +176,8 @@ async function toggleRecord() {
   $("#recordBtn").textContent = "⏹ Stop";
   $("#recordBtn").classList.add("recording");
   $("#recStatus").classList.remove("hidden");
-  $("#recText").textContent = "Listening… I'll stop when you pause";
-  setAnswerBusy("Listening… just stop talking when you're done");
+  $("#recText").textContent = "Listening… pause as long as you like; I'll stop when you finish";
+  setAnswerBusy("Listening… talk when you're ready, then just stop talking");
 }
 
 function stopRecording() {
@@ -189,7 +189,8 @@ function stopRecording() {
 }
 
 /* Voice-activity endpointing: watch the mic level and auto-stop once the user
-   has been quiet for a beat after speaking. Also caps the recording length. */
+   has been quiet for a beat AFTER speaking. Silence before speech never stops
+   the recording — the user may pause to think as long as they like. */
 function startVoiceMonitor() {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC || !state.stream) return;
@@ -201,9 +202,7 @@ function startVoiceMonitor() {
   const data = new Uint8Array(analyser.fftSize);
   const THRESH = 0.06;      // speech-detection threshold (peak, 0..1)
   const SILENCE_MS = 900;   // stop after this much quiet following speech
-  const MAX_MS = 20000;     // hard cap on a single recording
-  const NO_SPEECH_MS = 10000; // give up quickly if nothing is ever heard
-  let lastSpeech = 0, seen = false, start = performance.now(), timer = 0;
+  let lastSpeech = 0, seen = false, timer = 0;
   const tick = () => {
     analyser.getByteTimeDomainData(data);
     let peak = 0;
@@ -213,9 +212,9 @@ function startVoiceMonitor() {
     const now = performance.now();
     if (peak > THRESH) { lastSpeech = now; seen = true; }
     state.sawSpeech = seen;
+    // No pre-speech timeout and no length cap: leading silence (thinking) is
+    // fine. Only endpointing after speech, or a manual stop, ends the take.
     if (seen && now - lastSpeech > SILENCE_MS) return stopRecording();
-    if (now - start > MAX_MS) return stopRecording();
-    if (!seen && now - start > NO_SPEECH_MS) return stopRecording();
   };
   timer = setInterval(tick, 70);
   const cancel = () => { clearInterval(timer); try { ctx.close(); } catch (_) {} };
