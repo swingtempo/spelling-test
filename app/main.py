@@ -88,13 +88,20 @@ class ConfigRequest(BaseModel):
 @app.get("/api/health")
 def health():
     cfg = config.get()
+    # Human-friendly TTS label (a model path is useless in the status line).
+    if cfg.tts.provider == "kokoro":
+        tts_model = "Kokoro-82M"
+    elif cfg.tts.provider == "espeak":
+        tts_model = "espeak-ng"
+    else:
+        tts_model = cfg.tts.openai.model or "remote TTS"
     return {
         "ok": True,
         "llm": llm.is_configured(),
         "tts": {
             "provider": cfg.tts.provider,
             "configured": cfg.tts_configured,
-            "model": cfg.tts.kokoro.model if cfg.tts.provider == "kokoro" else cfg.tts.openai.model,
+            "model": tts_model,
         },
         "stt": {"configured": cfg.stt_configured, **stt.describe()},
     }

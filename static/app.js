@@ -752,23 +752,23 @@ async function updateStatusPill() {
     if (h.stt.configured) parts.push("STT");
     pill.textContent = parts.length ? "ready: " + parts.join(" · ") : "running (set LLM for full features)";
     pill.className = "pill " + (h.llm ? "ok" : "warn");
-    // Device summary in the foot note (CPU / GPU + which GPU, by PCI address).
+    // Device summary in the foot note — three short lines, one per back-end.
     const devTag = (s) => {
       if (!s) return "";
-      const on = s.device === "gpu" ? "GPU" : s.device === "cpu" ? "CPU" : (s.device || "?");
-      const g = s.gpu ? ` — ${s.gpu.name || "GPU"}${s.gpu.pci_id ? ` (${s.gpu.pci_id})` : ""}` : "";
-      return ` [${on}${g}]`;
+      if (s.device === "gpu") {
+        const pci = s.gpu && (s.gpu.pci_id || s.gpu.device_id);
+        return ` [GPU${pci ? ` ${pci}` : ""}]`;
+      }
+      if (s.device === "cpu") return " [CPU]";
+      if (s.device) return ` [${s.device}]`;
+      return "";
     };
     const d = dev ? dev.services : {};
-    // The GPUs on this box (name + PCI bus address), so it's visible at a
-    // glance whether the STT could be / is running on one.
-    const gpus = dev ? (dev.gpus || []) : [];
-    const gpuSeg = gpus.length ? `  ·  GPU: ${gpus.map((g) => `${g.name} (${g.pci_id})`).join(", ")}` : "";
-    $("#footNote").textContent = (
-      (h.llm
-        ? `TTS: ${h.tts.model}${devTag(d.tts)}  ·  STT: ${h.stt.model}${devTag(d.stt)}  ·  LLM: configured [remote]`
-        : `TTS: ${h.tts.model}${devTag(d.tts)}  ·  STT: ${h.stt.model}${devTag(d.stt)}  ·  no LLM — built-in judge. Add one in Settings for richer answers.`)
-    ) + gpuSeg;
+    const llmLine = h.llm ? "configured (remote)" : "not set — built-in judge";
+    $("#footNote").innerHTML =
+      `TTS: ${h.tts.model}${devTag(d.tts)}<br>` +
+      `STT: ${h.stt.model}${devTag(d.stt)}<br>` +
+      `LLM: ${llmLine}`;
   } catch (_) {
     pill.textContent = "offline"; pill.className = "pill warn";
   }

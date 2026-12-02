@@ -66,9 +66,15 @@ class WhisperCppService:
         return binary is not None and model.exists()
 
     def last_run(self) -> Dict:
-        """Device (+ GPU index) of the most recent transcription, if any."""
-        out: Dict = {"device": self._last_device or None, "gpu_index": self._last_gpu_index}
-        return out
+        """Device (+ GPU index) of the most recent transcription. After the
+        startup warmup (which loads the model directly through the lib), the
+        device is still known from the lib's backend list."""
+        device = self._last_device or whisper_cpp_lib.device()
+        # device() is "cpu" until the model has been loaded; report None then
+        # so the UI can say "device shown after the first transcription".
+        if self._last_device or whisper_cpp_lib.system_info():
+            return {"device": device, "gpu_index": self._last_gpu_index}
+        return {"device": None, "gpu_index": self._last_gpu_index}
 
     # -- audio -> 16-bit mono WAV (whisper-cli requires 16-bit WAV) --------
     @staticmethod
@@ -123,8 +129,10 @@ class WhisperCppService:
                     str(self._model_path()), audio, language=wc.language or "en",
                     n_threads=wc.threads, beam_size=5,
                 )
+                # The lib verified the GPU for real (it initialised the exact
+                # device whisper.cpp initialises for the context).
                 info = whisper_cpp_lib.system_info()
-                self._last_device = WhisperCppLib.detect_backend(info, whisper_cpp_lib.backends())
+                self._last_device = whisper_cpp_lib.device()
                 self._last_gpu_index = None
                 return {
                     "text": res["text"],

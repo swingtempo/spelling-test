@@ -36,6 +36,8 @@ class WhisperCppLib:
         self._lib: Optional[ctypes.CDLL] = None
         self._system_info: str = ""
         self._model_path: str = ""
+        self._gpu_probe: str = ""   # e.g. "Vulkan0 (ok)" / "Vulkan0 (init failed - will run on CPU)" / "cpu"
+        self._gpu_name: str = ""
 
     # -- loading -------------------------------------------------------------
     @staticmethod
@@ -78,6 +80,8 @@ class WhisperCppLib:
         lib.wb_free_state.argtypes = [ctypes.c_void_p]
         lib.wb_free.argtypes = [ctypes.c_void_p]
         lib.wb_backend_names.restype = ctypes.c_char_p
+        lib.wb_probe_gpu.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+        lib.wb_probe_gpu.restype = ctypes.c_char_p
         return lib
 
     def _ensure(self, model_path: str) -> None:
@@ -103,7 +107,13 @@ class WhisperCppLib:
                 self._states.put(st)
             self._model_path = model_path
             self._system_info = self._lib.wb_system_info().decode(errors="replace")
-            log.info("whisper.cpp (in-process) ready: %d state(s)", self._states.qsize())
+            # Verify the GPU for real: initialising the selected device the same
+            # way whisper.cpp does proves the context will run on it (a silent
+            # CPU fallback happens if this fails).
+            name = ctypes.create_string_buffer(64)
+            self._gpu_probe = self._lib.wb_probe_gpu(0, name, 64).decode(errors="replace")
+            self._gpu_name = name.value.decode(errors="replace")
+            log.info("whisper.cpp (in-process) ready: %d state(s), GPU: %s", self._states.qsize(), self._gpu_probe)
 
     def _teardown_locked(self) -> None:
         if self._states is not None:
@@ -124,8 +134,7 @@ class WhisperCppLib:
         return self._system_info
 
     def backends(self) -> str:
-        """Registered ggml backends with >= 1 device, e.g. 'Vulkan;CPU;'.
-        The reliable GPU-detection source (the banner omits Vulkan here)."""
+        """Registered ggml backends with >= 1 device, e.g. 'Vulkan;CPU;'."""
         with self._lock:
             if self._lib is None:
                 return ""
@@ -133,6 +142,19 @@ class WhisperCppLib:
                 return self._lib.wb_backend_names().decode(errors="replace")
             except Exception:
                 return ""
+
+    def device(self) -> str:
+        """Where the context actually runs: 'vulkan' / 'cuda' / 'cpu'.
+
+        Based on a REAL initialisation of the selected GPU device (the exact
+        operation whisper.cpp performs when creating the context). 'cpu' also
+        covers the silent-fallback case (GPU present but failed to init)."""
+        if not self._gpu_probe:
+            return "cpu"
+        if "(ok)" in self._gpu_probe:
+            low = self._gpu_probe.lower()
+            return "vulkan" if "vulkan" in low else ("cuda" if "cuda" in low else "gpu")
+        return "cpu"
 
     def transcribe(self, model_path: str, samples: np.ndarray,
                    language: str = "en", n_threads: int = 0,
@@ -167,12 +189,12 @@ class WhisperCppLib:
 
     @staticmethod
     def detect_backend(info: str, backends: str = "") -> str:
-        """'vulkan' | 'cuda' | 'cpu' from the backend list and/or the banner."""
-        blob = f"{backends} {info}"
-        low = blob.lower()
-        if "vulkan" in low:
+        """Fallback-only guess (banner / registered backends). Prefer the real
+        device probe (``device()``)."""
+        blob = f"{backends} {info}".lower()
+        if "vulkan" in blob:
             return "vulkan"
-        if "cuda" in low:
+        if "cuda" in blob:
             return "cuda"
         return "cpu"
 

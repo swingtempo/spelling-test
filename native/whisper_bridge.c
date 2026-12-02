@@ -24,6 +24,8 @@
 //       -o <whisper.cpp>/build/bin/whisper_bridge.so \
 //       -L <whisper.cpp>/build/bin -lwhisper -Wl,-rpath,'$ORIGIN'
 
+#include <cstring>
+
 #include "whisper.h"
 
 extern "C" {
@@ -99,6 +101,42 @@ const char * wb_backend_names(void) {
             xcat(out, sizeof(out), name);
             xcat(out, sizeof(out), ";");
         }
+    }
+    return out;
+}
+
+// A real GPU probe: walk the devices exactly like whisper's own
+// whisper_backend_init_gpu() does, and ACTUALLY initialize the selected GPU
+// (whisper does the same thing a moment later when creating the context; if
+// our probe succeeds, the context uses this GPU as its default backend; if it
+// fails, the context would silently run on CPU). Returns e.g.
+// "Vulkan0 (ok)" or "Vulkan0 (init failed)" or "cpu".
+const char * wb_probe_gpu(int gpu_device, char * out_name, int name_cap) {
+    static char out[96];
+    out[0] = 0;
+    ggml_backend_dev_t sel = nullptr;
+    int cnt = 0;
+    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+        ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+        enum ggml_backend_dev_type t = ggml_backend_dev_type(dev);
+        if (t != GGML_BACKEND_DEVICE_TYPE_GPU && t != GGML_BACKEND_DEVICE_TYPE_IGPU) continue;
+        if (cnt == gpu_device) sel = dev;
+        if (++cnt > gpu_device) break;
+    }
+    if (!sel) { xcat(out, sizeof(out), "cpu (no GPU device found)"); return out; }
+    const char * name = ggml_backend_dev_name(sel);
+    ggml_backend_t probe = ggml_backend_dev_init(sel, nullptr);
+    if (probe) {
+        xcat(out, sizeof(out), name);
+        xcat(out, sizeof(out), " (ok)");
+        if (out_name && name_cap > 0) {
+            strncpy(out_name, name, (size_t)(name_cap - 1));
+            out_name[name_cap - 1] = 0;
+        }
+        ggml_backend_free(probe);
+    } else {
+        xcat(out, sizeof(out), name);
+        xcat(out, sizeof(out), " (init failed - will run on CPU)");
     }
     return out;
 }
