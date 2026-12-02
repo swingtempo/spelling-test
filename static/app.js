@@ -124,7 +124,7 @@ async function listenWord() {
   const btn = $("#listenBtn");
   btn.disabled = true; btn.textContent = "🎧 Playing…";
   try {
-    playBlob(await tts(w.word, currentVoice()));
+    playBlob(await tts(`The word is: ${w.word}`, currentVoice()));
   } catch (e) {
     alert("Could not generate audio: " + e.message);
   } finally {
