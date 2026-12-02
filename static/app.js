@@ -761,9 +761,15 @@ async function updateStatusPill() {
       return ` [${on}${g}]`;
     };
     const d = dev ? dev.services : {};
-    $("#footNote").textContent = h.llm
-      ? `TTS: ${h.tts.model}${devTag(d.tts)}  ·  STT: ${h.stt.model}${devTag(d.stt)}  ·  LLM: ${h.llm} [remote]`
-      : `TTS: ${h.tts.model}${devTag(d.tts)}  ·  STT: ${h.stt.model}${devTag(d.stt)}  ·  no LLM — built-in judge. Add one in Settings for richer answers.`;
+    // The GPUs on this box (name + PCI bus address), so it's visible at a
+    // glance whether the STT could be / is running on one.
+    const gpus = dev ? (dev.gpus || []) : [];
+    const gpuSeg = gpus.length ? `  ·  GPU: ${gpus.map((g) => `${g.name} (${g.pci_id})`).join(", ")}` : "";
+    $("#footNote").textContent = (
+      (h.llm
+        ? `TTS: ${h.tts.model}${devTag(d.tts)}  ·  STT: ${h.stt.model}${devTag(d.stt)}  ·  LLM: configured [remote]`
+        : `TTS: ${h.tts.model}${devTag(d.tts)}  ·  STT: ${h.stt.model}${devTag(d.stt)}  ·  no LLM — built-in judge. Add one in Settings for richer answers.`)
+    ) + gpuSeg;
   } catch (_) {
     pill.textContent = "offline"; pill.className = "pill warn";
   }
