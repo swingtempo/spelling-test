@@ -8,6 +8,16 @@ the word (definition, part of speech, language of origin, example sentence).
 The word list lives in **`spelling_list.csv`** (353 words across Easy / Average /
 Difficult).
 
+## Screenshots
+
+| Main view | Settings |
+|-----------|---------|
+| ![Main view](docs/screenshots/main.png) | ![Settings](docs/screenshots/settings.png) |
+
+* **Main view** — pick a difficulty, hear the word (the card deliberately stays
+  blank until you're judged), then talk / type your answer or a question.
+* **Settings** — configure TTS / STT / LLM back-ends right from the UI.
+
 ---
 
 ## What it does
