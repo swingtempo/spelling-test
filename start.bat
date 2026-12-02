@@ -29,6 +29,32 @@ echo [setup] Ensuring model files are present...
 echo [setup] Ensuring self-signed certificate is present (idempotent)...
 %PY% make_cert.py || goto :err
 
+echo [setup] Building whisper.cpp (optional Vulkan/CUDA GPU backend, best-effort)...
+set WCPP=third_party\whisper.cpp
+where cmake >nul 2>&1
+if %errorlevel% neq 0 goto :skipwcpp
+where cl >nul 2>&1
+if %errorlevel% neq 0 (
+    where g++ >nul 2>&1
+    if %errorlevel% neq 0 goto :skipwcpp
+)
+if not exist %WCPP%\.git git clone --depth 1 https://github.com/ggerganov/whisper.cpp %WCPP% >nul 2>&1
+cmake -S %WCPP% -B %WCPP%\build -DGGML_VULKAN=1 -DCMAKE_BUILD_TYPE=Release >nul 2>&1
+cmake --build %WCPP%\build --config Release -j >nul 2>&1
+if not exist models\whisper_cpp mkdir models\whisper_cpp
+%WCPP%\models\download-ggml-model.cmd medium.en >nul 2>&1
+if exist %WCPP%\models\ggml-medium.en.bin copy /y %WCPP%\models\ggml-medium.en.bin models\whisper_cpp\ >nul 2>&1
+if exist %WCPP%\build\bin\whisper-cli.exe (
+    copy /y %WCPP%\build\bin\whisper-cli.exe models\whisper_cpp\ >nul 2>&1
+    echo        whisper.cpp ready -^> models\whisper_cpp\
+) else (
+    echo        whisper.cpp build incomplete; the app will use faster-whisper (CPU).
+)
+goto :afterwcpp
+:skipwcpp
+echo        cmake/compiler not all present - skipping whisper.cpp (app uses faster-whisper CPU).
+:afterwcpp
+
 if not exist config.json (
     echo [setup] Creating config.json from config.example.json
     copy config.example.json config.json >nul

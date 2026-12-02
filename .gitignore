@@ -38,3 +38,6 @@ Thumbs.db
 
 # HuggingFace / whisper caches (if any inside the project)
 .cache/
+
+# whisper.cpp source checkout + build (built by start.sh)
+third_party/
