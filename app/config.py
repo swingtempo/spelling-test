@@ -39,8 +39,8 @@ def _default_config() -> Dict[str, Any]:
                 "model": "models/kokoro/model.onnx",
                 "voices": "models/kokoro/voices-v1.0.bin",
                 # Kokoro English voices: af_*, am_*, bf_*, bm_*
-                # "af_heart" is a warm American-female voice and the default.
-                "voice": "af_heart",
+                # "am_michael" is a warm American-male voice and the default.
+                "voice": "am_michael",
             },
             "openai": {
                 "base_url": "",        # e.g. https://api.openai.com/v1
@@ -103,7 +103,7 @@ class TTSOpenAI:
 class TTSCokoro:
     model: str = "models/kokoro/model.onnx"
     voices: str = "models/kokoro/voices-v1.0.bin"
-    voice: str = "af_heart"
+    voice: str = "am_michael"
 
 
 @dataclass

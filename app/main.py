@@ -19,7 +19,7 @@ The single-page front-end lives in ``static/`` and is served at ``/``.
 from __future__ import annotations
 
 import os
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import anyio
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -29,9 +29,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .config import config
+from .gpu_info import list_gpus, platform_str
 from .llm_service import LLMError, llm
 from .stt_service import stt
 from .tts_service import tts
+from .whisper_cpp_service import whisper_cpp
 from .wordbank import get_wordbank
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -95,6 +97,80 @@ def health():
             "model": cfg.tts.kokoro.model if cfg.tts.provider == "kokoro" else cfg.tts.openai.model,
         },
         "stt": {"configured": cfg.stt_configured, **stt.describe()},
+    }
+
+
+@app.get("/api/devices")
+def devices():
+    """Which device (CPU or GPU) each component runs on, and the GPUs present
+    (name + PCI bus address)."""
+    cfg = config.get()
+    gpus = list_gpus()
+
+    def gpu_dict(i: int) -> Optional[Dict]:
+        g = gpus[i]
+        return {"name": g["name"], "pci_id": g["pci_id"], "vendor": g.get("vendor", "")}
+
+    # --- STT: resolve which GPU (if any) it runs on -------------------------
+    stt_dev: str = "cpu"
+    stt_note = ""
+    stt_gpu = None
+    resolved = stt.describe().get("resolved")
+    if resolved == "whisper":
+        d = stt.device_in_use()
+        if d == "cuda":
+            stt_dev = "gpu"
+            # faster-whisper/CTranslate2 is CUDA-only -> the first NVIDIA card
+            idx = next((i for i, g in enumerate(gpus) if g.get("vendor") == "NVIDIA"), 0)
+            stt_gpu = gpu_dict(idx)
+            stt_note = "faster-whisper on CUDA (first NVIDIA GPU)"
+        else:
+            stt_note = "faster-whisper on CPU (no usable CUDA GPU)"
+    elif resolved == "whisper_cpp":
+        last = whisper_cpp.last_run()
+        d = last.get("device")
+        if d in ("vulkan", "cuda"):
+            stt_dev = "gpu"
+            idx = last.get("gpu_index")
+            if idx is None:
+                # No index reported yet (or pre-1.4 CLI): attribute to the most
+                # likely card -- a non-NVIDIA GPU for Vulkan (whisper.cpp on
+                # AMD), else the first GPU.
+                idx = next((i for i, g in enumerate(gpus) if g.get("vendor") != "NVIDIA"), 0)
+            stt_gpu = gpu_dict(idx)
+            stt_note = f"whisper.cpp on {d.upper()} (GPU index {idx})"
+        elif d:
+            stt_note = f"whisper.cpp on {d.upper()}"
+        else:
+            stt_note = "whisper.cpp (auto) — device shown after the first transcription"
+    elif resolved == "openai":
+        stt_dev = "remote"
+        stt_note = "remote OpenAI-compatible API"
+    else:
+        stt_note = stt.describe().get("device") or ""
+
+    # --- TTS ------------------------------------------------------------------
+    p = cfg.tts.provider
+    if p == "kokoro":
+        tts_row = {"provider": p, "device": "cpu", "note": "Kokoro-82M (ONNX Runtime, CPU)"}
+    elif p == "espeak":
+        tts_row = {"provider": p, "device": "cpu", "note": "espeak-ng (CPU)"}
+    else:
+        tts_row = {"provider": p, "device": "remote", "note": "remote OpenAI-compatible API"}
+
+    # --- LLM ------------------------------------------------------------------
+    llm_row = {"configured": llm.is_configured(),
+              "device": "remote" if llm.is_configured() else "cpu",
+              "note": "remote API" if llm.is_configured() else "built-in judge (no LLM configured)"}
+
+    return {
+        "platform": platform_str(),
+        "gpus": gpus,
+        "services": {
+            "stt": {"provider": cfg.stt.provider, "resolved": resolved, "device": stt_dev, "gpu": stt_gpu, "note": stt_note},
+            "tts": tts_row,
+            "llm": llm_row,
+        },
     }
 
 

@@ -143,7 +143,7 @@ class TTSService:
         if lib is None:
             raise RuntimeError(
                 "espeak-ng unavailable (pip install espeakng-loader, then restart)")
-        target = self._ESPEAK_VOICE_MAP.get((voice or "af_heart").split("_", 1)[0], "en-us")
+        target = self._ESPEAK_VOICE_MAP.get((voice or "am_michael").split("_", 1)[0], "en-us")
         lib.espeak_ng_SetVoiceByName.argtypes = [ctypes.c_char_p]
         if lib.espeak_ng_SetVoiceByName(target.encode()) != 0:  # ENS_OK
             lib.espeak_ng_SetVoiceByName(b"en-us")  # fall back to a safe default

@@ -9,6 +9,7 @@ const state = {
   selected: new Set(),     // selected category names
   words: [],               // all words (filtered set)
   order: [],               // shuffled indices into words
+  used: new Set(),         // word indices already seen this round (no repeats until all are used)
   pos: 0,
   score: { correct: 0, incorrect: 0, total: 0 },
   history: [],
@@ -69,7 +70,7 @@ async function tts(text, voice, provider) {
   return blob;
 }
 
-function currentVoice() { return $("#voiceSelect").value || "af_heart"; }
+function currentVoice() { return $("#voiceSelect").value || "am_michael"; }
 
 /* --------------------------------------------------------------- difficulty */
 function renderDifficulty() {
@@ -94,7 +95,10 @@ async function reloadWords() {
   const cats = Array.from(state.selected);
   const data = await api("/api/words?categories=" + encodeURIComponent(cats.join(",")));
   state.words = data.words;
+  // Default: words are picked in random order (the Shuffle button re-shuffles).
   state.order = state.words.map((_, i) => i);
+  shuffleInPlace(state.order);
+  state.used = new Set();
   state.pos = 0;
   showWord(true);  // auto-play the first word on load / when difficulty changes
 }
@@ -731,7 +735,7 @@ async function refreshVoices() {
   let voices = [];
   try { voices = (await api("/api/voices")).voices || []; } catch (_) {}
   const sel = $("#voiceSelect");
-  sel.innerHTML = voices.map((v) => `<option value="${v}">${v}</option>`).join("") || `<option>af_heart</option>`;
+  sel.innerHTML = voices.map((v) => `<option value="${v}">${v}</option>`).join("") || `<option>am_michael</option>`;
   const pref = sel.dataset.pref;
   if (pref && voices.includes(pref)) sel.value = pref;
   sel.dataset.pref = sel.value;
@@ -765,14 +769,45 @@ async function updateStatusPill() {
   }
 }
 
-function nextWord() { state.pos = (state.pos + 1) % Math.max(1, state.words.length); showWord(true); }
+function shuffleInPlace(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+}
+
+// Move to the first not-yet-used word after queue position ``from`` (wrapping).
+// ``used`` holds word indices (so it stays valid across re-shuffles). Returns
+// the queue position, or -1 if every word has been used.
+function nextUnused(from) {
+  const n = state.order.length;
+  for (let k = 1; k <= n; k++) {
+    const i = (from + k) % n;
+    if (!state.used.has(state.order[i])) return i;
+  }
+  return -1; // every word was used
+}
+
+function nextWord() {
+  if (!state.words.length) return;
+  state.used.add(state.order[state.pos]); // don't ask the current word again this round
+  const i = nextUnused(state.pos);
+  if (i === -1) {
+    state.used.clear();        // all words were used — new round, new random order
+    shuffleInPlace(state.order);
+    state.pos = 0;
+  } else {
+    state.pos = i;
+  }
+  showWord(true);
+}
 function prevWord() { state.pos = (state.pos - 1 + state.words.length) % Math.max(1, state.words.length); showWord(true); }
 function shuffleWords() {
-  for (let i = state.order.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [state.order[i], state.order[j]] = [state.order[j], state.order[i]];
-  }
-  state.pos = 0; showWord(true);
+  // Re-pick a random order; already-used words are still skipped (no repeats
+  // until every word in the set has been seen).
+  shuffleInPlace(state.order);
+  const i = nextUnused(0);
+  state.pos = i === -1 ? 0 : i; showWord(true);
 }
 
 function escapeHtml(s) { return (s == null ? "" : String(s)).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }

@@ -4,7 +4,8 @@
 set -e
 cd "$(dirname "$0")"
 
-PY="./venv/Scripts/python"
+PY="./venv/bin/python"
+[ -f "$PY" ] || PY="./venv/Scripts/python"
 [ -f "$PY" ] || PY="python3"
 
 # Stop anything already listening on the port.

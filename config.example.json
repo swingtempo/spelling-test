@@ -5,7 +5,7 @@
     "kokoro": {
       "model": "models/kokoro/model.onnx",
       "voices": "models/kokoro/voices-v1.0.bin",
-      "voice": "af_heart"
+      "voice": "am_michael"
     },
     "openai": {
       "base_url": "",

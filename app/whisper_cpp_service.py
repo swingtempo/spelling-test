@@ -31,6 +31,8 @@ class WhisperCppUnavailable(RuntimeError):
 class WhisperCppService:
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._last_device: str = ""
+        self._last_gpu_index: Optional[int] = None
 
     # -- locating the built artifacts --------------------------------------
     def _dir(self) -> Path:
@@ -52,6 +54,11 @@ class WhisperCppService:
     def is_available(self) -> bool:
         binary, model = self._paths()
         return binary is not None and model.exists()
+
+    def last_run(self) -> Dict:
+        """Device (+ GPU index) of the most recent transcription, if any."""
+        out: Dict = {"device": self._last_device or None, "gpu_index": self._last_gpu_index}
+        return out
 
     # -- audio -> 16-bit mono WAV (whisper-cli requires 16-bit WAV) --------
     @staticmethod
@@ -139,6 +146,13 @@ class WhisperCppService:
                 device = "cuda"
             else:
                 device = "cpu"
+            # Which GPU (if any) it ran on: whisper-cli prints
+            # "main: using VULKAN device 0 ..." / "main: using CUDA device 0 ...".
+            import re as _re
+            m = _re.search(r"main: using (?:VULKAN|CUDA) device (\d+)", combined)
+            gpu_index = int(m.group(1)) if m else None
+            self._last_device = device
+            self._last_gpu_index = gpu_index
 
             if not text and proc.returncode != 0:
                 raise WhisperCppUnavailable(
