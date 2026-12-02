@@ -95,27 +95,30 @@ class LLMService:
 
     def _interpret_messages(self, word: Word, transcript: str) -> List[Dict]:
         system = (
-            "You are a patient spelling-bee coach. The learner was asked to spell "
-            "or say a target word. Their spoken answer was transcribed by "
-            "automatic speech recognition, so the transcript may be imperfect or "
-            "normalised (e.g. spelled letters may come back as a word). Judge the "
-            "answer and reply with a single JSON object."
+            "You are a patient spelling-bee coach. The learner was asked to SPELL a "
+            "target word using the standard protocol: say the word, then spell it "
+            "letter by letter, then say the word again. Their full spoken answer was "
+            "transcribed by automatic speech recognition, so the transcript may be "
+            "imperfect or normalised (individual letters are often collapsed back into "
+            "a word). Focus on judging the spelling they attempted, and reply with a "
+            "single JSON object."
         )
-        user = (
-            f"Target word: \"{word.word}\"\n"
-            f"Part of speech: {word.part_of_speech or 'n/a'}\n"
-            f"Pronunciation (IPA-ish): {word.pronunciation or 'n/a'}\n"
-            f"Known homophone: {word.homophone or 'none'}\n"
-            f"Learner's transcribed answer: \"{transcript or 'n/a'}\"\n\n"
-            "Return ONLY this JSON object (no prose, no code fences):\n"
-            "{\n"
-            '  "correct": <true|false|null if uncertain>,\n'
-            '  "confidence": <number 0.0-1.0>,\n'
-            '  "heard_as": "<the word the learner most likely produced>",\n'
-            '  "issues": "<short note on any likely missed/swapped letters, or "none">",\n'
-            '  "feedback": "<1-3 sentences: warm, specific, and include the correct spelling>"\n'
-            "}"
-        )
+        user = f"""Target word: "{word.word}"
+Part of speech: {word.part_of_speech or "n/a"}
+Pronunciation (IPA-ish): {word.pronunciation or "n/a"}
+Known homophone: {word.homophone or "none"}
+Learner's full transcribed answer (word, spelling, word): "{transcript or "n/a"}"
+
+Judge whether the spelling they gave is correct for the target word.
+Return ONLY this JSON object (no prose, no code fences):
+{{
+  "correct": <true|false|null if uncertain>,
+  "confidence": <number 0.0-1.0>,
+  "heard_as": "<the whole utterance, best effort>",
+  "spelled_as": "<the letter sequence they spelled, best effort, e.g. v-i-g-i-l-a-n-t>",
+  "issues": "<which letters, if any, were missed/swapped/misheard, or 'none'>",
+  "feedback": "<1-3 warm, specific sentences; always include the correct spelling>"
+}}"""
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
     def _heuristic_interpret(self, word: Word, transcript: str) -> Dict[str, Any]:
@@ -130,31 +133,60 @@ class LLMService:
             }
         norm_t = _normalize(transcript)
         norm_w = _normalize(word.word)
-        if norm_t == norm_w:
+
+        # Protocol is word -> spelling -> word. Try to pull the letter run out.
+        letters = _extract_letters(transcript)
+        if letters:
+            spelled = "-".join(letters)
+            if letters == norm_w:
+                return {
+                    "correct": True,
+                    "confidence": 0.85,
+                    "heard_as": norm_w,
+                    "spelled_as": spelled,
+                    "issues": "none",
+                    "feedback": (
+                        f"Correct — you spelled it right: {spelled}. "
+                        f"That is exactly \"{word.word}\"."
+                    ),
+                    "backend": "heuristic",
+                }
             return {
-                "correct": True,
-                "confidence": 0.9,
-                "heard_as": norm_w,
-                "issues": "none",
-                "feedback": f"Correct — that is exactly how \"{word.word}\" is spelled.",
+                "correct": False,
+                "confidence": 0.6,
+                "heard_as": norm_w if norm_w in norm_t else _guess_word(transcript, word.word),
+                "spelled_as": spelled,
+                "issues": f"Letters you gave: {spelled}.",
+                "feedback": (
+                    f"Close — you spelled {spelled}, but it is \"{word.word}\" "
+                    f"(pronounced {word.pronunciation or 'n/a'}). Try it once more."
+                ),
                 "backend": "heuristic",
             }
-        # If the transcript contains the word, treat as correct.
+
+        # No clear letter run. If they at least said the word, lean correct
+        # but nudge them to spell it out.
         if norm_w and norm_w in norm_t:
             return {
                 "correct": True,
-                "confidence": 0.6,
+                "confidence": 0.5,
                 "heard_as": norm_w,
-                "issues": "none",
-                "feedback": f"I heard \"{word.word}\" — that looks right.",
+                "spelled_as": norm_w,
+                "issues": "You said the word, but the letters weren't clearly separable.",
+                "feedback": (
+                    f"I heard you say \"{word.word}\" — nice! To be sure, spell it "
+                    f"out slowly, one letter at a time."
+                ),
                 "backend": "heuristic",
             }
+
         ratio = difflib.SequenceMatcher(None, norm_t, norm_w).ratio()
         closest = _guess_word(transcript, word.word)
         return {
             "correct": False,
             "confidence": round(ratio, 2),
             "heard_as": closest,
+            "spelled_as": closest,
             "issues": f"Sounded most like \"{closest}\"; re-check the spelling of \"{word.word}\".",
             "feedback": (
                 f"Not quite — I heard \"{closest}\". The word is "
@@ -254,6 +286,29 @@ def _direct_answer(word: Word, question: str) -> str:
 # ---------------------------------------------------------------- helpers
 def _normalize(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
+
+def _extract_letters(transcript: str) -> Optional[str]:
+    """Find a run of single letters (the spelled word) in the transcript.
+
+    Handles the word->spelling->word protocol, e.g. "consensus c o n s e n s u s
+    consensus" -> "consensus". Returns None if no clear letter run is present.
+    """
+    tokens = (transcript or "").lower().split()
+    best: List[str] = []
+    cur: List[str] = []
+    for tok in tokens:
+        if re.fullmatch(r"[a-z]", tok):
+            cur.append(tok)
+        else:
+            if len(cur) > len(best):
+                best = cur
+            cur = []
+    if len(cur) > len(best):
+        best = cur
+    if len(best) >= 3:  # a plausible spelled-word run
+        return "".join(best)
+    return None
 
 
 def _guess_word(transcript: str, target: str) -> str:

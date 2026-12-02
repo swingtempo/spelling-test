@@ -76,7 +76,7 @@ async function reloadWords() {
   state.words = data.words;
   state.order = state.words.map((_, i) => i);
   state.pos = 0;
-  showWord();
+  showWord(true);  // auto-play the first word on load / when difficulty changes
 }
 
 /* ------------------------------------------------------------------ word ui */
@@ -84,7 +84,7 @@ function blanks(word) {
   return word.split("").map((ch) => (/\s/.test(ch) ? " " : "_")).join(" ");
 }
 
-function showWord() {
+function showWord(autoPlay = false) {
   if (!state.words.length) {
     $("#wordDisplay").textContent = "No words selected";
     return;
@@ -99,6 +99,7 @@ function showWord() {
   clearAnswerResult();
   clearAskResult();
   updateProgress();
+  if (autoPlay) listenWord();  // always hear the word on boot / navigation
 }
 
 function updateProgress() {
@@ -173,7 +174,7 @@ async function toggleRecord() {
 
 function stopRecording() {
   if (state.recorder && state.recorder.state === "recording") state.recorder.stop();
-  $("#recordBtn").textContent = "🎙 Record";
+  $("#recordBtn").textContent = "🎙 Talk";
   $("#recordBtn").classList.remove("recording");
 }
 
@@ -183,19 +184,98 @@ async function handleRecordingDone() {
   state.recorder = null;
   $("#recStatus").classList.add("hidden");
   if (blob.size < 800) { setAnswerBusy("No audio captured — try again."); clearAnswerResult(); return; }
-  await runAnswer(blob);
-}
-
-async function runAnswer(blob) {
-  clearAnswerResult();
-  setAnswerBusy("Transcribing your answer…");
+  setAnswerBusy("Transcribing what you said…");
   try {
     const fd = new FormData();
     fd.append("file", blob, "recording.webm");
     const sttRes = await api("/api/stt", { method: "POST", body: fd });
-    await judgeAnswer((sttRes.text || "").trim(), { label: "Heard", blob });
+    await routeVoice((sttRes.text || "").trim(), blob);
   } catch (e) {
-    setAnswerBusy("Answer failed: " + e.message);
+    setAnswerBusy("Could not transcribe: " + e.message);
+  }
+}
+
+/* Route free speech: a command, an answer, or a question. The user can talk to
+   the app instead of typing: "repeat", "part of speech", "example sentence", or
+   simply give the spelling (word, spelling, word). */
+async function routeVoice(transcript, blob = null) {
+  const t = (transcript || "").toLowerCase().trim();
+  const w = state.currentWord;
+  if (!w) return;
+  if (!t) { setAnswerBusy("I didn't catch that — try again."); return; }
+
+  // Stop playback on request.
+  if (/\b(stop|quiet|be quiet|shut up|hush)\b/.test(t)) { audioEl.pause(); setAnswerBusy("Stopped."); return; }
+
+  // 1. Explicit commands (checked before answer/question so they take priority).
+  if (/\b(repeat|again|say it again|say again|play again|read it again|do it again)\b/.test(t)) {
+    setAnswerBusy("Repeating the word…");
+    await listenWord();
+    return;
+  }
+  if (/\b(next|next word|skip|move on|new word)\b/.test(t)) { nextWord(); return; }
+  if (/\bdefinition\b|what does \w+ mean|what's the definition|the meaning/.test(t)) { await speakQuestion("definition"); return; }
+  if (/part of speech|\b(noun|verb|adjective|adverb)\b/.test(t)) { await speakQuestion("part_of_speech"); return; }
+  if (/\borigin\b|etymology|where does it come from|what (language|word) (is|does|came)|from what language|language of origin/.test(t)) { await speakQuestion("language_of_origin"); return; }
+  if (/\bexample\b|example sentence|sentence using|use it in a sentence|show me a sentence/.test(t)) { await speakQuestion("example_sentence"); return; }
+  if (/\b(spell(ing)?|spelling|how do (you|ya) spell|reveal|show (me )?the spelling)\b/.test(t)) {
+    revealSpelling();
+    setAnswerBusy("Here's the spelling — playing it slowly…");
+    await tts(w.word, currentVoice()).then(playBlob).catch(() => {});
+    return;
+  }
+
+  // 2. If it reads like a question, treat it as one even if it contains the word
+  //    (a pure spelling answer never contains a question word).
+  if (/\b(what|why|how|when|where|which|can|could|would|should|is|are|am|was|were|do|does|did|explain|define|meaning|tell me)\b/.test(t)) {
+    await askFreeText(transcript);
+    return;
+  }
+
+  // 3. An answer: they said the target word, or spelled a run of letters
+  //    (protocol: word, spelling, word).
+  if (t.includes(w.word) || looksLikeSpelling(t, w.word)) {
+    await judgeAnswer(transcript, { label: "Heard", blob });
+    return;
+  }
+
+  // 4. Anything else is a free-form question — answer it and say it out loud.
+  await askFreeText(transcript);
+}
+
+/* A pure run of single letters (with or without the word) looks like a spelling. */
+function looksLikeSpelling(t, w) {
+  const rem = t.split(w.word).join(" ");
+  const tokens = rem.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true; // just the word itself
+  const single = tokens.filter((x) => /^[a-z]$/.test(x)).length;
+  return tokens.length >= 3 && single / tokens.length > 0.6;
+}
+
+/* Fetch an answer via the ask endpoint and speak it aloud. */
+async function speakQuestion(q) {
+  await askQuestion(q);  // populates #askResult with the answer
+  const text = (document.querySelector("#askResult div") || {}).textContent?.trim();
+  if (text) await tts(text, currentVoice()).then(playBlob).catch(() => {});
+}
+
+/* Answer a free-form question and speak the answer aloud. */
+async function askFreeText(text) {
+  if (!text || !state.currentWord) return;
+  clearAskResult();
+  const el = $("#askResult");
+  el.classList.remove("hidden");
+  el.innerHTML = `<span class="q">“${escapeHtml(text)}”</span><span class="spinner"></span> thinking…`;
+  try {
+    const res = await api("/api/ask", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: state.currentWord.word, question: "free", question_text: text }),
+    });
+    renderAsk(el, `“${text}”`, res);
+    const answer = (el.querySelector("div") || {}).textContent?.trim();
+    if (answer) await tts(answer, currentVoice()).then(playBlob).catch(() => {});
+  } catch (e) {
+    el.innerHTML = `<span class="q">“${escapeHtml(text)}”</span> ${escapeHtml(e.message)}`;
   }
 }
 
@@ -251,6 +331,8 @@ function renderVerdict(wrap, res) {
         <span class="verdict-title">${title}</span>
       </div>
       <p class="verdict-feedback">${escapeHtml(res.feedback || "")}</p>
+      ${res.spelled_as ? `<div class="verdict-sub">Spelled as: <b>${escapeHtml(res.spelled_as)}</b></div>` : ""}
+      ${res.issues && res.issues !== "none" ? `<div class="verdict-sub">${escapeHtml(res.issues)}</div>` : ""}
       ${res.heard_as ? `<div class="verdict-sub">Heard as: “${escapeHtml(res.heard_as)}” · confidence ${Math.round((res.confidence || 0) * 100)}% · ${escapeHtml(res.backend)}</div>` : ""}
       <div class="verdict-actions">
         <button class="btn small" data-retry>🔁 Try again</button>
@@ -512,14 +594,14 @@ async function updateStatusPill() {
   }
 }
 
-function nextWord() { state.pos = (state.pos + 1) % Math.max(1, state.words.length); showWord(); }
-function prevWord() { state.pos = (state.pos - 1 + state.words.length) % Math.max(1, state.words.length); showWord(); }
+function nextWord() { state.pos = (state.pos + 1) % Math.max(1, state.words.length); showWord(true); }
+function prevWord() { state.pos = (state.pos - 1 + state.words.length) % Math.max(1, state.words.length); showWord(true); }
 function shuffleWords() {
   for (let i = state.order.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [state.order[i], state.order[j]] = [state.order[j], state.order[i]];
   }
-  state.pos = 0; showWord();
+  state.pos = 0; showWord(true);
 }
 
 function escapeHtml(s) { return (s == null ? "" : String(s)).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
