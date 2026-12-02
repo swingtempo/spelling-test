@@ -40,16 +40,23 @@ venv\Scripts\python server.py
 #   -> open http://localhost:8000
 ```
 
-Or use the launcher (auto-creates the venv if missing and runs it):
+Or just run the launcher — it does **all** of the above in one shot
+(venv → deps → models → `config.json` → self-check → run), and it's idempotent:
 
 ```bash
-start.bat          # Windows
 ./start.sh         # macOS / Linux
+start.bat          # Windows
+```
+
+To re-verify a setup any time (e.g. after changing config or moving machines):
+
+```bash
+venv/bin/python check.py     # TTS + STT required, LLM optional
 ```
 
 > **Note:** the microphone only works on a *secure* origin. Use
 > `http://localhost:8000` (localhost is a secure context). If you open it over a
-> LAN IP, the browser will block mic access.
+> LAN IP, the browser will block mic access — see [Deploying to a Linux server](#deploying-to-a-linux-server).
 
 ---
 
@@ -123,6 +130,85 @@ Mistral, **Ollama**, vLLM, etc.
 
 To use your own words, edit `spelling_list.csv` (or point the app at a different
 file) and restart.
+
+---
+
+## Deploying to a Linux server
+
+On a fresh box, **`./start.sh` does the entire job** — it creates the venv,
+installs dependencies, downloads the ~350 MB of models, creates `config.json`
+from the template, runs the self-check, and starts the server. It is idempotent,
+so you can re-run it any time. All it needs is `python3` (3.10+).
+
+```bash
+git clone <your-repo> && cd <your-repo>
+./start.sh
+```
+
+**What's required vs. optional on the server:**
+
+| Back-end | Status on a fresh box |
+|----------|------------------------|
+| TTS (Kokoro) | ✅ works after `download_models.py` |
+| STT (Whisper) | ✅ works after `download_models.py` |
+| LLM | ⚠️ **you must set it** in `config.json` or the in-app **Settings** panel |
+
+The app is fully usable (listen + say + get a built-in judgment) without the LLM;
+the LLM just makes feedback and explanations much richer.
+
+### Mic access over a network (important)
+
+Browsers only expose the microphone on a **secure origin**. `localhost` is always
+secure, but a remote IP over plain HTTP is **not** — the **🎙 Record** button will
+do nothing there. Pick one:
+
+* **Reverse proxy with TLS** (recommended) — put the app behind Caddy/nginx with
+  a real cert, e.g. Caddy:
+  ```caddy
+  spelling.example.com {
+      reverse_proxy 127.0.0.1:8000
+  }
+  ```
+* **Self-signed HTTPS** — `python server.py` reads `SSL_CERTFILE`/`SSL_KEYFILE`
+  (see below); the browser will warn once.
+* **localhost only** — fine for a single machine, not for remote users.
+
+### GPU (optional, much faster STT)
+
+If the box has an NVIDIA GPU, set in `config.json`:
+
+```json
+{ "stt": { "whisper": { "device": "cuda", "compute_type": "float16" } } }
+```
+
+(Whisper via faster-whisper then runs on the GPU; Kokoro TTS is fine on CPU.)
+
+### Run as a service (systemd)
+
+`/etc/systemd/system/spellingbee.service`:
+
+```ini
+[Unit]
+Description=Spelling Bee Studio
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/spelling-test
+ExecStart=/opt/spelling-test/venv/bin/python server.py
+Environment=HOST=0.0.0.0 PORT=8000
+Restart=on-failure
+User=www-data
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl enable --now spellingbee
+```
+
+`server.py` binds `0.0.0.0:8000` by default; override with `HOST` / `PORT` env vars.
+If you use the `SSL_CERTFILE` / `SSL_KEYFILE` env vars, uvicorn serves HTTPS.
 
 ---
 

@@ -61,8 +61,14 @@ def main() -> None:
     print("Tip: open the gear icon in the UI to configure TTS / STT / LLM.\n")
 
     threading.Thread(target=_warmup, daemon=True).start()
+    kwargs = {}
+    # Optional self-hosted HTTPS (needed for remote mic access on a server).
+    if os.environ.get("SSL_CERTFILE") and os.environ.get("SSL_KEYFILE"):
+        kwargs["ssl_certfile"] = os.environ["SSL_CERTFILE"]
+        kwargs["ssl_keyfile"] = os.environ["SSL_KEYFILE"]
+        print(f"  using HTTPS (cert: {os.environ['SSL_CERTFILE']})")
     uvicorn.run(f"app.main:app", host=host, port=port,
-                log_level="warning", reload=False)
+                log_level="warning", reload=False, **kwargs)
 
 
 if __name__ == "__main__":

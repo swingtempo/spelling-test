@@ -1,9 +1,16 @@
 @echo off
-REM Spelling Bee Studio launcher (Windows)
-REM Creates the venv on first run, installs deps + models, then starts the app.
+REM Spelling Bee Studio launcher (Windows).
+REM Takes a fresh checkout from zero to a running, verified app:
+REM   venv -> deps -> models -> config.json -> self-check -> run.
+REM Idempotent: safe to re-run.
 setlocal
 
 cd /d %~dp0
+
+where python >nul 2>&1 || (
+  echo [error] Python not found. Install Python 3.10+ first.
+  pause & exit /b 1
+)
 
 if not exist venv\Scripts\python.exe (
     echo [setup] Creating virtualenv...
@@ -12,15 +19,27 @@ if not exist venv\Scripts\python.exe (
 
 set PY=venv\Scripts\python.exe
 
-echo [setup] Installing dependencies...
+echo [setup] Installing dependencies (safe to re-run)...
 %PY% -m pip install -q --upgrade pip || goto :err
 %PY% -m pip install -q -r requirements.txt || goto :err
 
 echo [setup] Ensuring model files are present...
 %PY% download_models.py || goto :err
 
+if not exist config.json (
+    echo [setup] Creating config.json from config.example.json
+    copy config.example.json config.json >nul
+    echo        -^> TTS (Kokoro) and STT (Whisper) are ready out of the box.
+    echo        -^> To add the LLM, edit config.json or use the in-app Settings panel.
+)
+
 echo.
-echo [run] Starting Spelling Bee Studio on http://localhost:8000
+echo [check] Verifying the stack...
+%PY% check.py
+
+echo.
+echo [run] Starting Spelling Bee Studio
+echo       -^> open http://localhost:8000   (mic only works on localhost/HTTPS)
 %PY% server.py
 goto :eof
 

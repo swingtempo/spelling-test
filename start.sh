@@ -1,23 +1,60 @@
 #!/usr/bin/env bash
 # Spelling Bee Studio launcher (macOS / Linux).
-# Creates the venv on first run, installs deps + models, then starts the app.
+#
+# A single command takes a fresh checkout from zero to a running, verified app:
+#   1. creates the virtualenv
+#   2. installs dependencies
+#   3. downloads the TTS + STT model files
+#   4. creates config.json from the template (if missing)
+#   5. runs a self-check (TTS + STT required, LLM optional)
+#   6. starts the server
+#
+# It is idempotent — safe to re-run on an already-set-up box.
 set -euo pipefail
 cd "$(dirname "$0")"
 
+command -v python3 >/dev/null 2>&1 || {
+  echo "[error] python3 not found. Install Python 3.10+ first."; exit 1; }
+
+# 1. virtualenv -----------------------------------------------------------
 if [ ! -f venv/bin/python ]; then
   echo "[setup] Creating virtualenv..."
   python3 -m venv venv
 fi
-
 PY=venv/bin/python
 
-echo "[setup] Installing dependencies..."
+# 2. dependencies --------------------------------------------------------
+echo "[setup] Installing dependencies (safe to re-run)..."
 "$PY" -m pip install -q --upgrade pip
 "$PY" -m pip install -q -r requirements.txt
 
+# 3. model files ---------------------------------------------------------
 echo "[setup] Ensuring model files are present..."
 "$PY" download_models.py
 
+# 4. configuration -------------------------------------------------------
+if [ ! -f config.json ]; then
+  echo "[setup] Creating config.json from config.example.json"
+  cp config.example.json config.json
+  echo "        -> TTS (Kokoro) and STT (Whisper) are ready out of the box."
+  echo "        -> To add the LLM, edit config.json OR use the in-app"
+  echo "           Settings panel (gear icon). It is optional."
+fi
+
+# 5. self-check ----------------------------------------------------------
 echo
-echo "[run] Starting Spelling Bee Studio on http://localhost:8000"
+echo "[check] Verifying the stack..."
+set +e
+"$PY" check.py
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+  echo "[warn] The self-check reported a problem (see above)."
+  echo "       TTS/STT are required; the LLM is optional. Re-run this script after fixing."
+fi
+
+# 6. run -----------------------------------------------------------------
+echo
+echo "[run] Starting Spelling Bee Studio"
+echo "     -> open http://localhost:8000   (mic only works on localhost/HTTPS)"
 "$PY" server.py
