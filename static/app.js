@@ -214,10 +214,10 @@ async function routeVoice(transcript, blob = null) {
     return;
   }
   if (/\b(next|next word|skip|move on|new word)\b/.test(t)) { nextWord(); return; }
-  if (/\bdefinition\b|what does \w+ mean|what's the definition|the meaning/.test(t)) { await speakQuestion("definition"); return; }
-  if (/part of speech|\b(noun|verb|adjective|adverb)\b/.test(t)) { await speakQuestion("part_of_speech"); return; }
-  if (/\borigin\b|etymology|where does it come from|what (language|word) (is|does|came)|from what language|language of origin/.test(t)) { await speakQuestion("language_of_origin"); return; }
-  if (/\bexample\b|example sentence|sentence using|use it in a sentence|show me a sentence/.test(t)) { await speakQuestion("example_sentence"); return; }
+  if (/\bdefinition\b|what does \w+ mean|what's the definition|the meaning/.test(t)) { await speakAnswer("definition"); return; }
+  if (/part of speech|\b(noun|verb|adjective|adverb)\b/.test(t)) { await speakAnswer("part_of_speech"); return; }
+  if (/\borigin\b|etymology|where does it come from|what (language|word) (is|does|came)|from what language|language of origin/.test(t)) { await speakAnswer("language_of_origin"); return; }
+  if (/\bexample\b|example sentence|sentence using|use it in a sentence|show me a sentence/.test(t)) { await speakAnswer("example_sentence"); return; }
   if (/\b(spell(ing)?|spelling|how do (you|ya) spell|reveal|show (me )?the spelling)\b/.test(t)) {
     revealSpelling();
     setAnswerBusy("Here's the spelling — playing it slowly…");
@@ -252,11 +252,25 @@ function looksLikeSpelling(t, w) {
   return tokens.length >= 3 && single / tokens.length > 0.6;
 }
 
-/* Fetch an answer via the ask endpoint and speak it aloud. */
-async function speakQuestion(q) {
-  await askQuestion(q);  // populates #askResult with the answer
-  const text = (document.querySelector("#askResult div") || {}).textContent?.trim();
-  if (text) await tts(text, currentVoice()).then(playBlob).catch(() => {});
+/* Answer a question by SPEECH only — the answer text is deliberately NOT shown
+   on screen, so the spelling is never revealed (the user relies on their ears). */
+async function speakAnswer(q) {
+  if (!state.currentWord) return;
+  clearAskResult();
+  const el = $("#askResult");
+  el.classList.remove("hidden");
+  const label = Q_LABEL[q] || q.toUpperCase().replace(/_/g, " ");
+  el.innerHTML = `<span class="q">${label}</span><span class="spinner"></span> thinking…`;
+  try {
+    const res = await api("/api/ask", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: state.currentWord.word, question: q }),
+    });
+    el.innerHTML = `<span class="q">${label}</span><div class="spoken-only">🔊 <b>Spoken</b> — listen carefully (kept off the screen on purpose)</div>`;
+    await tts(res.answer, currentVoice()).then(playBlob).catch(() => {});
+  } catch (e) {
+    el.innerHTML = `<span class="q">${label}</span> ${escapeHtml(e.message)}`;
+  }
 }
 
 /* Answer a free-form question and speak the answer aloud. */
@@ -271,9 +285,8 @@ async function askFreeText(text) {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ word: state.currentWord.word, question: "free", question_text: text }),
     });
-    renderAsk(el, `“${text}”`, res);
-    const answer = (el.querySelector("div") || {}).textContent?.trim();
-    if (answer) await tts(answer, currentVoice()).then(playBlob).catch(() => {});
+    el.innerHTML = `<span class="q">“${escapeHtml(text)}”</span><div class="spoken-only">🔊 <b>Spoken</b> — listen carefully (kept off the screen on purpose)</div>`;
+    await tts(res.answer, currentVoice()).then(playBlob).catch(() => {});
   } catch (e) {
     el.innerHTML = `<span class="q">“${escapeHtml(text)}”</span> ${escapeHtml(e.message)}`;
   }
@@ -624,7 +637,10 @@ async function init() {
   $("#recordBtn").onclick = toggleRecord;
   $("#typeBtn").onclick = submitTyped;
   $("#typeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitTyped(); });
-  $$(".ask-chip").forEach((c) => (c.onclick = () => askQuestion(c.dataset.q)));
+  // Definition: print (read). Part of speech / origin / example: speak only,
+  // so the spelling is never shown on screen.
+  const SPEAK_ONLY = new Set(["part_of_speech", "language_of_origin", "example_sentence"]);
+  $$(".ask-chip").forEach((c) => (c.onclick = () => (SPEAK_ONLY.has(c.dataset.q) ? speakAnswer(c.dataset.q) : askQuestion(c.dataset.q))));
   $("#freeAskBtn").onclick = askFree;
   $("#freeAskInput").addEventListener("keydown", (e) => { if (e.key === "Enter") askFree(); });
   $("#configBtn").onclick = openConfig;

@@ -198,6 +198,10 @@ body {
 .ask-result .src { font-size: 11.5px; color: var(--ink-soft); margin-top: 10px; }
 .ask-result .src.llm { color: var(--accent); }
 .ask-result .ex-play { display: inline-flex; gap: 8px; margin-top: 10px; cursor: pointer; color: var(--accent); font-size: 13px; }
+.ask-result .spoken-only { margin-top: 10px; color: var(--accent); font-size: 14px;
+  background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 10px; padding: 10px 12px; }
+.ask-result .spoken-only b { color: var(--accent); }
 
 .free-ask { display: flex; gap: 10px; margin-top: 14px; }
 .free-ask input {
