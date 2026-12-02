@@ -46,9 +46,9 @@ function playBlob(blob) {
   audioEl.onended = () => URL.revokeObjectURL(url);
 }
 
-async function tts(text, voice) {
+async function tts(text, voice, provider) {
   const body = { word: "", text, voice: voice || currentVoice() };
-  if (state.espeakForce) body.provider = "espeak";  // force the espeak-ng engine
+  if (provider) body.provider = provider;  // override the configured engine
   const blob = await api("/api/tts", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
@@ -130,21 +130,29 @@ async function listenWord() {
   const btn = $("#listenBtn");
   btn.disabled = true; btn.textContent = "🎧 Playing…";
   try {
-    if (state.espeakForce) {
-      // Forced espeak: let espeak say the word itself (its own dictionary
-      // reading). Deliberately NOT the phoneme string from the list —
-      // espeak's phoneme input reads one phoneme at a time, so the word
-      // comes out sounding like letters being read out loud.
-      playBlob(await tts(w.word, currentVoice()));
-    } else {
-      // Read the word inside a short sentence frame so the TTS gives it a
-      // natural, unhurried delivery instead of a flat "headword" reading.
-      playBlob(await tts(`The word is: ${w.word}`, currentVoice()));
-    }
+    // Read the word inside a short sentence frame so the TTS gives it a
+    // natural, unhurried delivery instead of a flat "headword" reading.
+    playBlob(await tts(`The word is: ${w.word}`, currentVoice()));
   } catch (e) {
     alert("Could not generate audio: " + e.message);
   } finally {
     btn.disabled = false; btn.textContent = "🔊 Listen to the word";
+  }
+}
+
+// A second opinion on the same word, from the espeak-ng engine: robotic,
+// but its own dictionary reading — useful when the main voice mangles a word.
+async function listenEspeak() {
+  const w = state.currentWord;
+  if (!w) return;
+  const btn = $("#espeakBtn");
+  btn.disabled = true; btn.textContent = "🐜 Playing…";
+  try {
+    playBlob(await tts(w.word, currentVoice(), "espeak"));
+  } catch (e) {
+    alert("Could not generate espeak audio: " + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = "🐜 Listen to espeak pronunciation";
   }
 }
 
@@ -627,15 +635,49 @@ function s(label, name, value, options) {
   </div>`;
 }
 
+function devicesSection(d) {
+  if (!d) return "";
+  const svcRow = (key, label) => {
+    const s = d.services[key] || {};
+    const dev = s.device === "gpu" ? "🟢 GPU" : s.device === "cpu" ? "⚪ CPU" : "🔵 " + escapeHtml(s.device || "?");
+    const g = s.gpu ? ` — <b>${escapeHtml(s.gpu.name || "GPU")}</b> <code class="pci">${escapeHtml(s.gpu.pci_id || s.gpu.device_id || "PCI n/a")}</code>` : "";
+    const note = s.note ? `<div class="cfg-note">${escapeHtml(s.note)}</div>` : "";
+    const backend = key === "llm" ? (s.configured ? "remote API" : "built-in judge") : (s.provider || "");
+    return `<tr><td>${label}</td><td>${escapeHtml(backend)}</td><td>${dev}${g}</td></tr>${note}`;
+  };
+  const gpuRows = (d.gpus || []).length
+    ? d.gpus.map((g) => `<tr><td>${escapeHtml(g.name || (g.vendor ? g.vendor + " GPU" : "GPU"))}</td><td><code class="pci">${escapeHtml(g.pci_id || (g.device_id ? "dev " + g.device_id : "—"))}</code></td><td>${escapeHtml(g.vendor || "")}</td></tr>`).join("")
+    : `<tr><td colspan="3">No GPU detected (everything runs on CPU).</td></tr>`;
+  return `
+    <div class="cfg-section">
+      <h3>🖥️ Devices — where each part runs</h3>
+      <div class="sub">Live status: which device (CPU or GPU) each component uses, and the GPU's name + PCI address. (Refresh: ${escapeHtml(d.platform || "")})</div>
+      <table class="dev-table"><thead><tr><th>Component</th><th>Backend</th><th>Runs on</th></tr></thead>
+        <tbody>
+          ${svcRow("stt", "Speech-to-Text")}
+          ${svcRow("tts", "Text-to-Speech")}
+          ${svcRow("llm", "LLM (interpreter)")}
+        </tbody>
+      </table>
+      <h4 class="dev-sub">GPUs detected</h4>
+      <table class="dev-table"><thead><tr><th>Name</th><th>PCI address</th><th>Vendor</th></tr></thead>
+        <tbody>${gpuRows}</tbody>
+      </table>
+    </div>
+  `;
+}
+
 async function loadConfigForm() {
   const cfg = await api("/api/config");
+  let devices = null;
+  try { devices = await api("/api/devices"); } catch (_) {}
   let voices = [];
   try { voices = (await api("/api/voices")).voices || []; } catch (_) {}
   const t = cfg.tts, st = cfg.stt, l = cfg.llm;
   const whisperModels = [["medium.en", "medium.en — balanced (default)"], ["large-v3-turbo", "large-v3-turbo — most accurate, slower"], ["small.en", "small.en — fast, lighter"], ["base.en", "base.en — fastest, lower accuracy"]];
 
   const body = $("#configBody");
-  body.innerHTML = `
+  body.innerHTML = devicesSection(devices) + `
     <div class="cfg-section">
       <h3>🔊 Text-to-Speech</h3>
       <div class="sub">How the app reads the word aloud. Kokoro (built-in) has the best natural English pronunciation.</div>
@@ -729,6 +771,8 @@ async function refreshVoices() {
 
 async function updateStatusPill() {
   const pill = $("#statusPill");
+  let dev = null;
+  try { dev = await api("/api/devices"); } catch (_) {}
   try {
     const h = await api("/api/health");
     const parts = [];
@@ -737,9 +781,17 @@ async function updateStatusPill() {
     if (h.stt.configured) parts.push("STT");
     pill.textContent = parts.length ? "ready: " + parts.join(" · ") : "running (set LLM for full features)";
     pill.className = "pill " + (h.llm ? "ok" : "warn");
+    // Device summary in the foot note (CPU / GPU + which GPU, by PCI address).
+    const devTag = (s) => {
+      if (!s) return "";
+      const on = s.device === "gpu" ? "GPU" : s.device === "cpu" ? "CPU" : (s.device || "?");
+      const g = s.gpu ? ` — ${s.gpu.name || "GPU"}${s.gpu.pci_id ? ` (${s.gpu.pci_id})` : ""}` : "";
+      return ` [${on}${g}]`;
+    };
+    const d = dev ? dev.services : {};
     $("#footNote").textContent = h.llm
-      ? `TTS: ${h.tts.model} · STT: ${h.stt.model} · LLM: ${h.llm}`
-      : "No LLM configured — interpretation uses a built-in judge and word facts come from the list. Add one in Settings for richer answers.";
+      ? `TTS: ${h.tts.model}${devTag(d.tts)}  ·  STT: ${h.stt.model}${devTag(d.stt)}  ·  LLM: ${h.llm} [remote]`
+      : `TTS: ${h.tts.model}${devTag(d.tts)}  ·  STT: ${h.stt.model}${devTag(d.stt)}  ·  no LLM — built-in judge. Add one in Settings for richer answers.`;
   } catch (_) {
     pill.textContent = "offline"; pill.className = "pill warn";
   }
@@ -771,10 +823,7 @@ async function init() {
   $("#prevBtn").onclick = prevWord;
   $("#shuffleBtn").onclick = shuffleWords;
   $("#listenBtn").onclick = listenWord;
-  $("#engineBtn").onclick = () => {
-    state.espeakForce = !state.espeakForce;
-    $("#engineBtn").classList.toggle("active", state.espeakForce);
-  };
+  $("#espeakBtn").onclick = listenEspeak;
   $("#revealBtn").onclick = revealSpelling;
   $("#recordBtn").onclick = toggleRecord;
   $("#typeBtn").onclick = submitTyped;
@@ -796,6 +845,7 @@ async function init() {
     if (e.key === "ArrowRight") nextWord();
     if (e.key === "ArrowLeft") prevWord();
     if (e.key === "l") listenWord();
+    if (e.key === "e") listenEspeak();
   });
 }
 
