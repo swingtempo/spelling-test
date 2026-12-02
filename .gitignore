@@ -41,3 +41,6 @@ Thumbs.db
 
 # whisper.cpp source checkout + build (built by start.sh)
 third_party/
+
+# espeak-ng source: downloaded by _dl_espeak_src.py at setup (third-party, ~35k lines).
+/src/
