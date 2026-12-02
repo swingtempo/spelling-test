@@ -249,6 +249,9 @@ async function routeVoice(transcript, blob = null) {
   const t = (transcript || "").toLowerCase().trim();
   const w = state.currentWord;
   if (!w) return;
+  // The "Transcribing…" status lived in the answer card; the branches below
+  // update the ask card or play audio — clear it so no spinner is left behind.
+  clearAnswerResult();
   if (!t) { setAnswerBusy("I didn't catch that — try again."); return; }
 
   // Stop playback on request.
@@ -256,8 +259,7 @@ async function routeVoice(transcript, blob = null) {
 
   // 1. Explicit commands (checked before answer/question so they take priority).
   if (/\b(repeat|again|say it again|say again|play again|read it again|do it again)\b/.test(t)) {
-    setAnswerBusy("Repeating the word…");
-    await listenWord();
+    await listenWord(); // the button itself shows "🎧 Playing…" — no sticky card status
     return;
   }
   if (/\b(next|next word|skip|move on|new word)\b/.test(t)) { nextWord(); return; }
@@ -268,7 +270,15 @@ async function routeVoice(transcript, blob = null) {
   if (/\b(spell(ing)?|spelling|how do (you|ya) spell|reveal|show (me )?the spelling)\b/.test(t)) {
     revealSpelling();
     setAnswerBusy("Here's the spelling — playing it slowly…");
-    await tts(w.word, currentVoice()).then(playBlob).catch(() => {});
+    try {
+      const audio = await tts(w.word, currentVoice());
+      const url = URL.createObjectURL(audio);
+      audioEl.src = url;
+      audioEl.onended = () => { URL.revokeObjectURL(url); clearAnswerResult(); };
+      audioEl.play().catch(() => {});
+    } catch (_) {
+      clearAnswerResult();
+    }
     return;
   }
 

@@ -285,11 +285,13 @@ _QUESTION_LABEL = {
 def _direct_answer(word: Word, question: str) -> str:
     if question == "definition":
         return f"{word.word}: {word.definition}"
-    # Verbatim curated values — no framing, no paraphrasing.
+    # Verbatim curated values in a short frame sentence (the values themselves
+    # are never altered or invented).
     if question == "part_of_speech":
-        return word.part_of_speech
+        article = "an" if word.part_of_speech and word.part_of_speech[0].lower() in "aeiou" else "a"
+        return f"This is {article} {word.part_of_speech}."
     if question == "language_of_origin":
-        return word.language_of_origin
+        return f"The language of origin is: {word.language_of_origin}."
     if question == "example_sentence":
         return word.example_sentence
     return ""
