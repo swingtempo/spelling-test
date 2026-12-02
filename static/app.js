@@ -21,6 +21,8 @@ const state = {
   monitor: null,          // {cancel()} voice-activity monitor
   sawSpeech: false,      // did we detect speech during the last recording
   monitored: false,       // a monitor is/was actually running
+  quiz: null,             // pending quiz question type awaiting the user's answer
+  quizN: 0,               // round-robin counter for quiz questions
 };
 
 const audioEl = new Audio();
@@ -252,12 +254,22 @@ async function routeVoice(transcript, blob = null) {
   // The "Transcribing…" status lived in the answer card; the branches below
   // update the ask card or play audio — clear it so no spinner is left behind.
   clearAnswerResult();
-  if (!t) { setAnswerBusy("I didn't catch that — try again."); return; }
 
   // Stop playback on request.
-  if (/\b(stop|quiet|be quiet|shut up|hush)\b/.test(t)) { audioEl.pause(); setAnswerBusy("Stopped."); return; }
+  if (t && /\b(stop|quiet|be quiet|shut up|hush)\b/.test(t)) { audioEl.pause(); setAnswerBusy("Stopped."); return; }
+
+  // 0. If the app just asked a quiz question, this utterance is the answer.
+  if (state.quiz) {
+    if (!t) { state.quiz = null; setAnswerBusy("I didn't catch that — quiz cancelled."); return; }
+    if (/\b(skip|never ?mind|cancel|forget it|next|move on|no thanks)\b/.test(t)) { state.quiz = null; setAnswerBusy("Quiz skipped."); return; }
+    judgeQuiz(t);
+    return;
+  }
+
+  if (!t) { setAnswerBusy("I didn't catch that — try again."); return; }
 
   // 1. Explicit commands (checked before answer/question so they take priority).
+  if (/\b(quiz|quiz me|test me|ask me a question|ask me one|pop quiz)\b/.test(t)) { startQuiz(); return; }
   if (/\b(repeat|again|say it again|say again|play again|read it again|do it again)\b/.test(t)) {
     await listenWord(); // the button itself shows "🎧 Playing…" — no sticky card status
     return;
@@ -330,6 +342,64 @@ async function speakAnswer(q) {
   }
 }
 
+/* ---------------------------------------------------------------- quiz mode
+   The app asks a question about the word (spoken, answer kept off screen),
+   and the user's next input is judged against the curated CSV. */
+function quizQuestion(kind, w) {
+  return kind === "part_of_speech"
+    ? `What part of speech is ${w.word}?`
+    : `What language does ${w.word} come from?`;
+}
+
+async function startQuiz() {
+  const w = state.currentWord;
+  if (!w) return;
+  const kinds = [];
+  if (w.part_of_speech) kinds.push("part_of_speech");
+  if (w.language_of_origin) kinds.push("language_of_origin");
+  if (!kinds.length) { setAnswerBusy("I don't have quiz facts for this word."); return; }
+  const kind = kinds[state.quizN % kinds.length];
+  state.quizN++;
+  state.quiz = kind;
+  const el = $("#answerResult");
+  el.classList.remove("hidden");
+  el.innerHTML = `<div class="verdict unknown" style="margin:0">
+    <div class="verdict-top"><span class="verdict-icon">🎲</span><span class="verdict-title">Quiz</span></div>
+    <p class="verdict-feedback">I asked a question — record and answer it (or say “skip”).</p>
+  </div>`;
+  await tts(quizQuestion(kind, w), currentVoice()).then(playBlob).catch(() => {});
+}
+
+function judgeQuiz(text) {
+  const kind = state.quiz;
+  state.quiz = null;
+  const w = state.currentWord;
+  if (!w) return;
+  const t = (text || "").toLowerCase();
+  let correct = false, reveal = "";
+  if (kind === "part_of_speech") {
+    const pos = (w.part_of_speech || "").toLowerCase();
+    correct = !!pos && t.includes(pos);
+    const article = /^[aeiou]/.test(pos) ? "an" : "a";
+    reveal = `it's ${article} ${pos}`;
+  } else {
+    const lang = (w.language_of_origin || "").toLowerCase();
+    correct = !!lang && t.includes(lang);
+    reveal = `it comes from ${w.language_of_origin}`;
+  }
+  const msg = correct ? "Correct!" : `Not quite — ${reveal}.`;
+  const el = $("#answerResult");
+  el.classList.remove("hidden");
+  el.innerHTML = `<div class="verdict ${correct ? "correct" : "incorrect"}" style="margin:0">
+    <div class="verdict-top">
+      <span class="verdict-icon">${correct ? "✅" : "❌"}</span>
+      <span class="verdict-title">${correct ? "Correct!" : "Not quite"}</span>
+    </div>
+    <p class="verdict-feedback">${escapeHtml(correct ? "Nice — you've got it." : `The answer: ${reveal}.`)} <span class="verdict-sub" style="display:inline">(heard: “${escapeHtml(text)}”)</span></p>
+  </div>`;
+  tts(msg, currentVoice()).then(playBlob).catch(() => {});
+}
+
 /* Answer a free-form question and speak the answer aloud. */
 async function askFreeText(text) {
   if (!text || !state.currentWord) return;
@@ -386,6 +456,7 @@ function submitTyped() {
   const text = input.value.trim();
   if (!text) return;
   input.value = "";
+  if (state.quiz) { judgeQuiz(text); return; }  // a pending quiz question gets the typed answer
   judgeAnswer(text, { label: "Typed" });
 }
 
