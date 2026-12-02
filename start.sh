@@ -58,7 +58,15 @@ if command -v cmake >/dev/null 2>&1 && command -v git >/dev/null 2>&1 \
     git clone --depth 1 https://github.com/ggerganov/whisper.cpp "$WCPP" 2>/dev/null || true
   fi
   # Vulkan works on AMD/Intel (and NVIDIA). Add -DGGML_CUDA=1 for an NVIDIA box.
-  cmake -S "$WCPP" -B "$WCPP/build" -DGGML_VULKAN=1 -DCMAKE_BUILD_TYPE=Release >/dev/null 2>&1 || true
+  # The Vulkan backend needs SPIRV-Headers (+ glslc): if the distro package is
+  # missing, build it into a local prefix and point CMake at it (no sudo needed).
+  SPIRV_PREFIX="$PWD/third_party/spirv-prefix"
+  if ! find "$SPIRV_PREFIX" -name "SPIRV-HeadersConfig.cmake" >/dev/null 2>&1; then
+    [ -d third_party/SPIRV-Headers/.git ] || git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers third_party/SPIRV-Headers 2>/dev/null || true
+    cmake -S third_party/SPIRV-Headers -B third_party/spirv-build -DCMAKE_INSTALL_PREFIX="$SPIRV_PREFIX" >/dev/null 2>&1 || true
+    cmake --install third_party/spirv-build >/dev/null 2>&1 || true
+  fi
+  cmake -S "$WCPP" -B "$WCPP/build" -DGGML_VULKAN=1 -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$SPIRV_PREFIX" >/dev/null 2>&1 || true
   cmake --build "$WCPP/build" -j"$(nproc 2>/dev/null || echo 4)" >/dev/null 2>&1 || true
   mkdir -p models/whisper_cpp
   bash "$WCPP/models/download-ggml-model.sh" medium.en >/dev/null 2>&1 \

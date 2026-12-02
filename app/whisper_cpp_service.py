@@ -122,8 +122,10 @@ class WhisperCppService:
                 cmd += ["-l", wc.language]
             if wc.threads and wc.threads > 0:
                 cmd += ["-t", str(wc.threads)]
-            # -nt: no timestamps, -ot: write a .txt transcript, -of: where to put it
-            cmd += ["-nt", "-ot", "-of", tmp]
+            # -nt: no timestamps, -otxt: write a .txt transcript, -of: output file
+            # path WITHOUT extension (new CLI; the old "-ot" flag is now a time
+            # offset and takes a number).
+            cmd += ["-nt", "-otxt", "-of", str(Path(tmp) / "clip")]
 
             with self._lock:
                 try:
@@ -140,16 +142,18 @@ class WhisperCppService:
                 text = self._parse_stdout(proc.stdout)
 
             combined = (proc.stdout or "") + (proc.stderr or "")
-            if "VULKAN = 1" in combined:
+            if "ggml_vulkan" in combined or "VULKAN = 1" in combined:
                 device = "vulkan"
-            elif "CUDA = 1" in combined or "CUDA_COMPUTE" in combined:
+            elif "ggml_cuda" in combined or "CUDA = 1" in combined or "CUDA_COMPUTE" in combined:
                 device = "cuda"
             else:
                 device = "cpu"
-            # Which GPU (if any) it ran on: whisper-cli prints
-            # "main: using VULKAN device 0 ..." / "main: using CUDA device 0 ...".
+            # Which GPU (if any) it ran on. Newer builds print
+            # "whisper_backend_init_gpu: found GPU device 0: Vulkan0 ..."; older
+            # ones print "main: using VULKAN device 0 ...".
             import re as _re
-            m = _re.search(r"main: using (?:VULKAN|CUDA) device (\d+)", combined)
+            m = (_re.search(r"main: using (?:VULKAN|CUDA) device (\d+)", combined)
+                 or _re.search(r"found GPU device (\d+): (?:Vulkan|CUDA)", combined))
             gpu_index = int(m.group(1)) if m else None
             self._last_device = device
             self._last_gpu_index = gpu_index
