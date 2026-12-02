@@ -18,6 +18,9 @@ const state = {
   recorder: null,
   stream: null,
   chunks: [],
+  monitor: null,          // {cancel()} voice-activity monitor
+  sawSpeech: false,      // did we detect speech during the last recording
+  monitored: false,       // a monitor is/was actually running
 };
 
 const audioEl = new Audio();
@@ -161,28 +164,72 @@ async function toggleRecord() {
   const mime = pickMime();
   state.recorder = new MediaRecorder(state.stream, mime ? { mimeType: mime } : undefined);
   state.chunks = [];
+  state.sawSpeech = false;
+  state.monitored = false;
   state.recorder.ondataavailable = (e) => { if (e.data.size) state.chunks.push(e.data); };
   state.recorder.onstop = handleRecordingDone;
   state.recorder.start();
+  startVoiceMonitor();  // auto-stop when the user stops speaking
 
   $("#recordBtn").textContent = "⏹ Stop";
   $("#recordBtn").classList.add("recording");
   $("#recStatus").classList.remove("hidden");
-  $("#recText").textContent = "Recording… speak now";
-  setAnswerBusy("Listening to you…");
+  $("#recText").textContent = "Listening… I'll stop when you pause";
+  setAnswerBusy("Listening… just stop talking when you're done");
 }
 
 function stopRecording() {
+  if (state.monitor) { state.monitor.cancel(); state.monitor = null; }
   if (state.recorder && state.recorder.state === "recording") state.recorder.stop();
   $("#recordBtn").textContent = "🎙 Talk";
   $("#recordBtn").classList.remove("recording");
+  const bar = $("#levelFill"); if (bar) bar.style.width = "0%";
+}
+
+/* Voice-activity endpointing: watch the mic level and auto-stop once the user
+   has been quiet for a beat after speaking. Also caps the recording length. */
+function startVoiceMonitor() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC || !state.stream) return;
+  let ctx;
+  try { ctx = new AC(); } catch (_) { return; }
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 1024;
+  try { ctx.createMediaStreamSource(state.stream).connect(analyser); } catch (_) { return; }
+  const data = new Uint8Array(analyser.fftSize);
+  const THRESH = 0.06;      // speech-detection threshold (peak, 0..1)
+  const SILENCE_MS = 900;   // stop after this much quiet following speech
+  const MAX_MS = 20000;     // hard cap on a single recording
+  const NO_SPEECH_MS = 10000; // give up quickly if nothing is ever heard
+  let lastSpeech = 0, seen = false, start = performance.now(), timer = 0;
+  const tick = () => {
+    analyser.getByteTimeDomainData(data);
+    let peak = 0;
+    for (let i = 0; i < data.length; i++) { const x = Math.abs(data[i] - 128) / 128; if (x > peak) peak = x; }
+    const bar = $("#levelFill");
+    if (bar) bar.style.width = Math.min(100, peak * 190) + "%";
+    const now = performance.now();
+    if (peak > THRESH) { lastSpeech = now; seen = true; }
+    state.sawSpeech = seen;
+    if (seen && now - lastSpeech > SILENCE_MS) return stopRecording();
+    if (now - start > MAX_MS) return stopRecording();
+    if (!seen && now - start > NO_SPEECH_MS) return stopRecording();
+  };
+  timer = setInterval(tick, 70);
+  const cancel = () => { clearInterval(timer); try { ctx.close(); } catch (_) {} };
+  state.monitor = { cancel };
+  state.monitored = true;
 }
 
 async function handleRecordingDone() {
+  const noSpeech = state.monitored && state.sawSpeech === false;
+  state.sawSpeech = false;
   const blob = new Blob(state.chunks, { type: state.recorder.mimeType || "audio/webm" });
   if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
   state.recorder = null;
   $("#recStatus").classList.add("hidden");
+  const bar = $("#levelFill"); if (bar) bar.style.width = "0%";
+  if (noSpeech) { setAnswerBusy("I didn't catch any speech — tap and try again."); clearAnswerResult(); return; }
   if (blob.size < 800) { setAnswerBusy("No audio captured — try again."); clearAnswerResult(); return; }
   setAnswerBusy("Transcribing what you said…");
   try {

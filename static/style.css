@@ -152,6 +152,9 @@ body {
 .type-row input { flex: 1; }
 .rec-status { display: flex; align-items: center; gap: 10px; color: var(--red); font-weight: 600; }
 .rec-status .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--red); animation: blink 1s infinite; }
+.rec-status .level-bar { width: 110px; height: 6px; background: color-mix(in srgb, var(--red) 18%, transparent);
+  border-radius: 4px; overflow: hidden; }
+.rec-status .level-fill { height: 100%; width: 0; background: var(--red); transition: width .06s linear; }
 @keyframes blink { 50% { opacity: .25; } }
 .answer-result { margin-top: 18px; }
 
