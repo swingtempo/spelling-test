@@ -55,12 +55,6 @@ async function tts(text, voice) {
   return blob;
 }
 
-/* The CSV's "IPA-ish" pronunciation is already close to espeak-ng's phoneme
-   alphabet; just join the syllables and map j -> dʒ. */
-function espeakPhones(p) {
-  return "/" + p.split("-").map((s) => s.replace(/j/g, "dʒ")).join(" ") + "/";
-}
-
 function currentVoice() { return $("#voiceSelect").value || "af_heart"; }
 
 /* --------------------------------------------------------------- difficulty */
@@ -136,16 +130,15 @@ async function listenWord() {
   const btn = $("#listenBtn");
   btn.disabled = true; btn.textContent = "🎧 Playing…";
   try {
-    // Forced espeak-ng: read the word using its pronunciation from the list
-    // (exact reading, robotic voice). Fall back to the word itself if the
-    // phoneme string can't be read.
-    if (state.espeakForce && w.pronunciation) {
-      try {
-        playBlob(await tts(espeakPhones(w.pronunciation), currentVoice()));
-      } catch (_) {
-        playBlob(await tts(`The word is: ${w.word}`, currentVoice()));
-      }
+    if (state.espeakForce) {
+      // Forced espeak: let espeak say the word itself (its own dictionary
+      // reading). Deliberately NOT the phoneme string from the list —
+      // espeak's phoneme input reads one phoneme at a time, so the word
+      // comes out sounding like letters being read out loud.
+      playBlob(await tts(w.word, currentVoice()));
     } else {
+      // Read the word inside a short sentence frame so the TTS gives it a
+      // natural, unhurried delivery instead of a flat "headword" reading.
       playBlob(await tts(`The word is: ${w.word}`, currentVoice()));
     }
   } catch (e) {
@@ -647,7 +640,7 @@ async function loadConfigForm() {
       <h3>🔊 Text-to-Speech</h3>
       <div class="sub">How the app reads the word aloud. Kokoro (built-in) has the best natural English pronunciation.</div>
       <div class="cfg-grid">
-        ${s("Provider", "tts_provider", t.provider, [["kokoro", "Kokoro (built-in)"], ["openai", "OpenAI-compatible server"], ["espeak", "espeak-ng (robotic, exact pronunciation)"]])}
+        ${s("Provider", "tts_provider", t.provider, [["kokoro", "Kokoro (built-in)"], ["openai", "OpenAI-compatible server"], ["espeak", "espeak-ng (robotic)"]])}
         ${f("Voice", "tts_kokoro_voice", t.kokoro.voice, {full:true})}
         ${f("OpenAI base_url", "tts_openai_base_url", t.openai.base_url, {full:true, placeholder:"https://api.openai.com/v1"})}
         ${f("OpenAI api_key", "tts_openai_api_key", "", {full:true, type:"password", placeholder:t.openai.api_key})}

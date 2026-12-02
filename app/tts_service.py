@@ -170,8 +170,12 @@ class TTSService:
             ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint, ctypes.c_int,
             ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_uint), ctypes.c_void_p]
         uid = ctypes.c_uint(0)
+        # Same flags the espeak-ng CLI uses: espeakCHARS_AUTO (0) |
+        # espeakPHONEMES (0x100, enables [[...]] phoneme-input mode) |
+        # espeakENDPAUSE (0x1000). Without espeakPHONEMES, [[...]] in the
+        # text is NOT treated as phonemes.
         ret = lib.espeak_ng_Synthesize(
-            payload, len(payload), 0, 0, 0, 0, ctypes.byref(uid), None)
+            payload, len(payload), 0, 0, 0, 0x100 | 0x1000, ctypes.byref(uid), None)
         if ret != 0 and ret != 0x10000EFF:  # ENS_OK / ENS_SPEECH_STOPPED
             raise RuntimeError(f"espeak-ng synthesize failed (status {ret:#x})")
         if not samples:

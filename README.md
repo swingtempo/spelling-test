@@ -87,11 +87,14 @@ persists to `config.json`), or with environment variables.
   (OpenAI `tts-1`, Groq, etc.). Set `base_url`, `api_key`, `model`, `voice`.
 * **`espeak`** — the [espeak-ng](https://github.com/espeak-ng/espeak-ng) engine, shipped
   with the [espeakng-loader](https://pypi.org/project/espeakng-loader/) package (no
-  separate install). Robotic, but it can be **told how to say a word**: the app's
-  **🐜 espeak** button forces this engine and feeds it the word's phoneme string from
-  the list, so the exact reading is reproduced. Use it when you want to *drill a
-  specific pronunciation* — Kokoro (the default) can't be told how to say a word, it
-  just says what it thinks.
+  separate install). Robotic (formant synthesizer, not a neural voice). The app's
+  **🐜 espeak** button forces this engine so you can hear *espeak's own reading* of
+  the word — useful as a second opinion when Kokoro (the default) mangles a word.
+
+  espeak can also be given a word's phoneme string (its `[[...]]` / `phoneme_text`
+  input), but that mode reads the phonemes **one at a time** like a drilling tool, so
+  the app deliberately does *not* use it for "listen to the word" — a word comes out
+  sounding like letters read out loud. Plain-text espeak says the whole word.
 
 ```json
 { "tts": { "provider": "kokoro",
