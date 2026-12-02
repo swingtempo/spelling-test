@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spelling Bee Studio</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%8F%3C/text%3E%3C/svg%3E" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🐝</span>
+      <div>
+        <h1>Spelling Bee <span class="grad">Studio</span></h1>
+        <p class="tagline">Listen · Say · Get feedback</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="statusPill" class="pill" title="Backend status"></span>
+      <button id="configBtn" class="btn ghost" title="Configure TTS / STT / LLM">⚙️ Settings</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- Controls -->
+    <section class="panel controls">
+      <div class="row">
+        <div class="diff-group">
+          <span class="label">Difficulty</span>
+          <div id="difficulty" class="chips"></div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="progress-group">
+          <span id="progressText" class="progress">Word — of —</span>
+          <span id="scoreText" class="score">✓ 0  ✗ 0</span>
+        </div>
+        <div class="nav-group">
+          <button id="prevBtn" class="btn ghost small">‹ Prev</button>
+          <button id="shuffleBtn" class="btn ghost small">⇄ Shuffle</button>
+          <button id="nextBtn" class="btn primary small">Next ›</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Word card -->
+    <section class="panel word-card">
+      <div class="word-head">
+        <span id="wordCategory" class="badge">—</span>
+        <div class="voice-picker">
+          <label for="voiceSelect">Voice</label>
+          <select id="voiceSelect"></select>
+        </div>
+      </div>
+
+      <div id="wordDisplay" class="word-display">—</div>
+
+      <div class="word-actions">
+        <button id="listenBtn" class="btn primary">🔊 Listen to the word</button>
+        <button id="revealBtn" class="btn ghost">👁 Reveal spelling</button>
+        <span id="wordMeta" class="word-meta"></span>
+      </div>
+    </section>
+
+    <!-- Answer / record -->
+    <section class="panel answer-card">
+      <h2>Now say the word</h2>
+      <p class="hint">Tap record, then either <b>say the word</b> or <b>spell it letter by letter</b>. I'll listen and give you feedback.</p>
+      <div class="record-row">
+        <button id="recordBtn" class="btn record-btn">🎙 Record</button>
+        <div id="recStatus" class="rec-status hidden">
+          <span class="dot"></span><span id="recText">Recording…</span>
+        </div>
+      </div>
+      <div id="answerResult" class="answer-result hidden"></div>
+    </section>
+
+    <!-- Ask -->
+    <section class="panel ask-card">
+      <h2>Learn about the word</h2>
+      <div class="ask-chips" id="askChips">
+        <button class="ask-chip" data-q="definition">📖 Definition</button>
+        <button class="ask-chip" data-q="part_of_speech">🔤 Part of speech</button>
+        <button class="ask-chip" data-q="language_of_origin">🌍 Origin</button>
+        <button class="ask-chip" data-q="example_sentence">💬 Example</button>
+      </div>
+      <div id="askResult" class="ask-result hidden"></div>
+      <div class="free-ask">
+        <input id="freeAskInput" type="text" placeholder="Ask anything about this word… (e.g. “is this a noun?”)" />
+        <button id="freeAskBtn" class="btn primary small">Ask</button>
+      </div>
+    </section>
+
+    <!-- History -->
+    <section class="panel history-card">
+      <div class="history-head">
+        <h2>Session log</h2>
+        <button id="clearLogBtn" class="btn ghost small">Clear</button>
+      </div>
+      <div id="history" class="history">
+        <p class="muted">No words practiced yet.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span id="footNote"></span>
+  </footer>
+
+  <!-- Config modal -->
+  <div id="configModal" class="modal hidden">
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2>Settings</h2>
+        <button class="btn ghost small" data-close>✕</button>
+      </div>
+      <div class="modal-body" id="configBody"></div>
+      <div class="modal-foot">
+        <button id="configCancel" class="btn ghost">Cancel</button>
+        <button id="configSave" class="btn primary">Save &amp; apply</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

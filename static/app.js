@@ -1,0 +1,533 @@
+/* Spelling Bee Studio — client. */
+"use strict";
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+const state = {
+  categories: [],          // [{name, count}]
+  selected: new Set(),     // selected category names
+  words: [],               // all words (filtered set)
+  order: [],               // shuffled indices into words
+  pos: 0,
+  score: { correct: 0, incorrect: 0, total: 0 },
+  history: [],
+  voices: [],
+  currentWord: null,
+  revealed: false,
+  recorder: null,
+  stream: null,
+  chunks: [],
+};
+
+const audioEl = new Audio();
+
+/* ------------------------------------------------------------------ helpers */
+async function api(path, opts = {}) {
+  const res = await fetch(path, opts);
+  const ct = res.headers.get("content-type") || "";
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { msg = (await res.json()).detail || msg; } catch (_) {}
+    throw new Error(msg);
+  }
+  return ct.includes("application/json") ? res.json() : res.blob();
+}
+
+function playBlob(blob) {
+  const url = URL.createObjectURL(blob);
+  audioEl.src = url;
+  audioEl.play().catch(() => {});
+  audioEl.onended = () => URL.revokeObjectURL(url);
+}
+
+async function tts(text, voice) {
+  const body = { word: "", text, voice: voice || currentVoice() };
+  const blob = await api("/api/tts", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  return blob;
+}
+
+function currentVoice() { return $("#voiceSelect").value || "af_heart"; }
+
+/* --------------------------------------------------------------- difficulty */
+function renderDifficulty() {
+  const box = $("#difficulty");
+  box.innerHTML = "";
+  state.categories.forEach((c) => {
+    const el = document.createElement("div");
+    el.className = "chip" + (state.selected.has(c.name) ? " active" : "");
+    el.innerHTML = `<span>${c.name}</span><span class="count">${c.count}</span>`;
+    el.onclick = () => {
+      if (state.selected.has(c.name)) state.selected.delete(c.name);
+      else state.selected.add(c.name);
+      if (state.selected.size === 0) state.selected.add(c.name); // keep at least one
+      renderDifficulty();
+      reloadWords();
+    };
+    box.appendChild(el);
+  });
+}
+
+async function reloadWords() {
+  const cats = Array.from(state.selected);
+  const data = await api("/api/words?categories=" + encodeURIComponent(cats.join(",")));
+  state.words = data.words;
+  state.order = state.words.map((_, i) => i);
+  state.pos = 0;
+  showWord();
+}
+
+/* ------------------------------------------------------------------ word ui */
+function blanks(word) {
+  return word.split("").map((ch) => (/\s/.test(ch) ? " " : "_")).join(" ");
+}
+
+function showWord() {
+  if (!state.words.length) {
+    $("#wordDisplay").textContent = "No words selected";
+    return;
+  }
+  const w = state.words[state.order[state.pos]];
+  state.currentWord = w;
+  state.revealed = false;
+  $("#wordCategory").textContent = w.category;
+  $("#wordCategory").className = "badge " + w.category;
+  $("#wordDisplay").textContent = blanks(w.word);
+  $("#wordDisplay").classList.remove("revealed");
+  $("#wordMeta").textContent =
+    (w.pronunciation ? `·  ${w.pronunciation}` : "") +
+    (w.part_of_speech ? ` ·  ${w.part_of_speech}` : "");
+  clearAnswerResult();
+  clearAskResult();
+  updateProgress();
+}
+
+function updateProgress() {
+  const total = state.words.length || 0;
+  const cur = state.pos + 1;
+  $("#progressText").textContent = `Word ${cur} of ${total}`;
+  $("#scoreText").textContent = `✓ ${state.score.correct}   ✗ ${state.score.incorrect}`;
+}
+
+function revealSpelling() {
+  const w = state.currentWord;
+  if (!w) return;
+  state.revealed = true;
+  const el = $("#wordDisplay");
+  el.textContent = w.word;
+  el.classList.add("revealed");
+}
+
+async function listenWord() {
+  const w = state.currentWord;
+  if (!w) return;
+  const btn = $("#listenBtn");
+  btn.disabled = true; btn.textContent = "🎧 Playing…";
+  try {
+    playBlob(await tts(w.word, currentVoice()));
+  } catch (e) {
+    alert("Could not generate audio: " + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = "🔊 Listen to the word";
+  }
+}
+
+/* ------------------------------------------------------------------ record */
+function pickMime() {
+  const list = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
+  for (const t of list) if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) return t;
+  return "";
+}
+
+async function toggleRecord() {
+  if (state.recorder && state.recorder.state === "recording") { stopRecording(); return; }
+  try {
+    state.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    alert("Microphone access denied. Please allow mic access and try again.");
+    return;
+  }
+  const mime = pickMime();
+  state.recorder = new MediaRecorder(state.stream, mime ? { mimeType: mime } : undefined);
+  state.chunks = [];
+  state.recorder.ondataavailable = (e) => { if (e.data.size) state.chunks.push(e.data); };
+  state.recorder.onstop = handleRecordingDone;
+  state.recorder.start();
+
+  $("#recordBtn").textContent = "⏹ Stop";
+  $("#recordBtn").classList.add("recording");
+  $("#recStatus").classList.remove("hidden");
+  $("#recText").textContent = "Recording… speak now";
+  setAnswerBusy("Listening to you…");
+}
+
+function stopRecording() {
+  if (state.recorder && state.recorder.state === "recording") state.recorder.stop();
+  $("#recordBtn").textContent = "🎙 Record";
+  $("#recordBtn").classList.remove("recording");
+}
+
+async function handleRecordingDone() {
+  const blob = new Blob(state.chunks, { type: state.recorder.mimeType || "audio/webm" });
+  if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
+  state.recorder = null;
+  $("#recStatus").classList.add("hidden");
+  if (blob.size < 800) { setAnswerBusy("No audio captured — try again."); clearAnswerResult(); return; }
+  await runAnswer(blob);
+}
+
+async function runAnswer(blob) {
+  clearAnswerResult();
+  setAnswerBusy("Transcribing your answer…");
+  try {
+    const fd = new FormData();
+    fd.append("file", blob, "recording.webm");
+    const sttRes = await api("/api/stt", { method: "POST", body: fd });
+    const transcript = (sttRes.text || "").trim();
+
+    const verdictBox = document.createElement("div");
+    verdictBox.className = "answer-result";
+    verdictBox.innerHTML = `
+      <div class="transcript-chip">
+        <span class="play" title="Play back your recording" data-play>▶</span>
+        <span><b>Heard:</b> ${escapeHtml(transcript || "(no speech detected)")}</span>
+      </div>
+      <div class="verdict-wrap"></div>`;
+    const wrap = state.answerSlot;
+    wrap.innerHTML = "";
+    wrap.appendChild(verdictBox);
+    wrap.classList.remove("hidden");
+    wrap.querySelector("[data-play]").onclick = () => playBlob(blob);
+
+    // Interpret via LLM / heuristic
+    const res = await api("/api/interpret", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: state.currentWord.word, transcript }),
+    });
+    renderVerdict(wrap, res, blob);
+  } catch (e) {
+    setAnswerBusy("Answer failed: " + e.message);
+  }
+}
+
+function renderVerdict(wrap, res) {
+  const v = wrap.querySelector(".verdict-wrap");
+  const kind = res.correct === true ? "correct" : res.correct === false ? "incorrect" : "unknown";
+  const icon = res.correct === true ? "✅" : res.correct === false ? "❌" : "❔";
+  const title = res.correct === true ? "Correct!" : res.correct === false ? "Not quite" : "Uncertain";
+  v.innerHTML = `
+    <div class="verdict ${kind}">
+      <div class="verdict-top">
+        <span class="verdict-icon">${icon}</span>
+        <span class="verdict-title">${title}</span>
+      </div>
+      <p class="verdict-feedback">${escapeHtml(res.feedback || "")}</p>
+      ${res.heard_as ? `<div class="verdict-sub">Heard as: “${escapeHtml(res.heard_as)}” · confidence ${Math.round((res.confidence || 0) * 100)}% · ${escapeHtml(res.backend)}</div>` : ""}
+      <div class="verdict-actions">
+        <button class="btn small" data-retry>🔁 Try again</button>
+        <button class="btn ghost small" data-reveal>👁 Reveal spelling</button>
+        <button class="btn primary small" data-next>Next word ›</button>
+      </div>
+    </div>`;
+  // record outcome in score / log
+  if (res.correct === true) { state.score.correct++; logWord("ok"); }
+  else if (res.correct === false) { state.score.incorrect++; logWord("bad"); }
+  else { logWord("skip"); }
+  updateProgress();
+  v.querySelector("[data-retry]").onclick = () => { clearAnswerResult(); };
+  v.querySelector("[data-reveal]").onclick = revealSpelling;
+  v.querySelector("[data-next]").onclick = nextWord;
+}
+
+function setAnswerBusy(text) {
+  clearAnswerResult();
+  const wrap = state.answerSlot;
+  wrap.innerHTML = `<div class="transcript-chip"><span class="spinner"></span> ${escapeHtml(text)}</div>`;
+  wrap.classList.remove("hidden");
+}
+function clearAnswerResult() {
+  state.answerSlot = $("#answerResult");
+  state.answerSlot.innerHTML = "";
+  state.answerSlot.classList.add("hidden");
+}
+
+/* ------------------------------------------------------------------ ask */
+const Q_LABEL = {
+  definition: "Definition",
+  part_of_speech: "Part of speech",
+  language_of_origin: "Language of origin",
+  example_sentence: "Example sentence",
+};
+
+function clearAskResult() {
+  const el = $("#askResult");
+  el.classList.add("hidden");
+  el.innerHTML = "";
+  $$(".ask-chip").forEach((c) => c.classList.remove("active"));
+}
+
+async function askQuestion(q) {
+  $$(".ask-chip").forEach((c) => c.classList.remove("active"));
+  const chip = $(`.ask-chip[data-q="${q}"]`);
+  if (chip) chip.classList.add("active");
+  const el = $("#askResult");
+  el.classList.remove("hidden");
+  el.innerHTML = `<span class="q">${Q_LABEL[q]}</span><span class="spinner"></span> asking…`;
+  try {
+    const res = await api("/api/ask", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: state.currentWord.word, question: q }),
+    });
+    renderAsk(el, Q_LABEL[q], res);
+  } catch (e) {
+    el.innerHTML = `<span class="q">${Q_LABEL[q]}</span> ${escapeHtml(e.message)}`;
+  }
+}
+
+function renderAsk(el, label, res) {
+  const isExample = label === "Example sentence";
+  el.innerHTML = `
+    <span class="q">${label}</span>
+    <div>${escapeHtml(res.answer || "—")}</div>
+    ${isExample ? `<div class="ex-play" title="Play the example sentence">🔊 <span>Play this sentence</span></div>` : ""}
+    <div class="src ${res.source === "llm" ? "llm" : ""}">${res.source === "llm" ? "✦ generated by LLM" : "from curated data"}</div>`;
+  if (isExample) el.querySelector(".ex-play").onclick = () => tts(res.answer, currentVoice()).then(playBlob).catch(() => {});
+}
+
+async function askFree() {
+  const input = $("#freeAskInput");
+  const text = input.value.trim();
+  if (!text || !state.currentWord) return;
+  clearAskResult();
+  const el = $("#askResult");
+  el.classList.remove("hidden");
+  el.innerHTML = `<span class="q">Your question</span><span class="spinner"></span> thinking…`;
+  try {
+    const res = await api("/api/ask", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: state.currentWord.word, question: "free", question_text: text }),
+    });
+    renderAsk(el, `“${text}”`, res);
+  } catch (e) {
+    el.innerHTML = `<span class="q">Your question</span> ${escapeHtml(e.message)}`;
+  }
+}
+
+/* ------------------------------------------------------------------ history */
+function logWord(kind) {
+  const w = state.currentWord;
+  if (!w) return;
+  state.history.unshift({ word: w.word, cat: w.category, kind });
+  renderHistory();
+}
+
+function renderHistory() {
+  const el = $("#history");
+  if (!state.history.length) { el.innerHTML = `<p class="muted">No words practiced yet.</p>`; return; }
+  el.innerHTML = "";
+  state.history.forEach((h) => {
+    const div = document.createElement("div");
+    div.className = "h-item " + (h.kind === "ok" ? "ok" : h.kind === "bad" ? "bad" : "skip");
+    const mark = h.kind === "ok" ? "✓" : h.kind === "bad" ? "✗" : "·";
+    div.innerHTML = `<span class="h-state">${mark}</span><span class="h-word">${escapeHtml(h.word)}</span><span class="h-cat">${h.cat}</span>`;
+    el.appendChild(div);
+  });
+}
+
+/* ------------------------------------------------------------------ config */
+function openConfig() {
+  loadConfigForm();
+  $("#configModal").classList.remove("hidden");
+}
+function closeConfig() { $("#configModal").classList.add("hidden"); }
+
+function f(label, name, value, opts = {}) {
+  const v = value == null ? "" : value;
+  const inputType = opts.type || "text";
+  const extra = [`type="${inputType}"`];
+  if (opts.placeholder) extra.push(`placeholder="${escapeAttr(opts.placeholder)}"`);
+  if (opts.min != null) extra.push(`min="${opts.min}"`);
+  if (opts.max != null) extra.push(`max="${opts.max}"`);
+  if (opts.step) extra.push(`step="${opts.step}"`);
+  const cls = opts.full ? "field full" : "field";
+  return `<div class="${cls}">
+    <label>${label}</label>
+    <input name="${name}" ${extra.join(" ")} value="${escapeAttr(v)}" />
+  </div>`;
+}
+function s(label, name, value, options) {
+  return `<div class="field">
+    <label>${label}</label>
+    <select name="${name}">${options.map((o) => {
+      const [val, lab] = Array.isArray(o) ? o : [o, o];
+      return `<option value="${escapeAttr(val)}" ${val === value ? "selected" : ""}>${escapeAttr(lab)}</option>`;
+    }).join("")}</select>
+  </div>`;
+}
+
+async function loadConfigForm() {
+  const cfg = await api("/api/config");
+  let voices = [];
+  try { voices = (await api("/api/voices")).voices || []; } catch (_) {}
+  const t = cfg.tts, st = cfg.stt, l = cfg.llm;
+  const whisperModels = [["medium.en", "medium.en — balanced (default)"], ["large-v3-turbo", "large-v3-turbo — most accurate, slower"], ["small.en", "small.en — fast, lighter"], ["base.en", "base.en — fastest, lower accuracy"]];
+
+  const body = $("#configBody");
+  body.innerHTML = `
+    <div class="cfg-section">
+      <h3>🔊 Text-to-Speech</h3>
+      <div class="sub">How the app reads the word aloud. Kokoro (built-in) has the best natural English pronunciation.</div>
+      <div class="cfg-grid">
+        ${s("Provider", "tts_provider", t.provider, [["kokoro", "Kokoro (built-in)"], ["openai", "OpenAI-compatible server"]])}
+        ${f("Voice", "tts_kokoro_voice", t.kokoro.voice, {full:true})}
+        ${f("OpenAI base_url", "tts_openai_base_url", t.openai.base_url, {full:true, placeholder:"https://api.openai.com/v1"})}
+        ${f("OpenAI api_key", "tts_openai_api_key", "", {full:true, type:"password", placeholder:t.openai.api_key})}
+        ${s("OpenAI model", "tts_openai_model", t.openai.model, [["tts-1","tts-1"],["tts-1-hd","tts-1-hd"],["gpt-4o-mini","gpt-4o-mini"]])}
+        ${f("OpenAI voice", "tts_openai_voice", t.openai.voice, {full:true})}
+      </div>
+      <div class="cfg-note">Kokoro voices: af_*, am_*, bf_*, bm_* (American/British, female/male). e.g. <b>af_heart</b>, <b>am_michael</b>, <b>bm_george</b>.</div>
+    </div>
+
+    <div class="cfg-section">
+      <h3>🎙 Speech-to-Text</h3>
+      <div class="sub">Turns your spoken answer into text. Whisper (built-in) runs locally; OpenAI-compatible works remotely.</div>
+      <div class="cfg-grid">
+        ${s("Provider", "stt_provider", st.provider, [["whisper", "Whisper (built-in)"], ["openai", "OpenAI-compatible server"]])}
+        ${s("Whisper model", "stt_whisper_model", st.whisper.model, whisperModels)}
+        ${s("Device", "stt_whisper_device", st.whisper.device, [["cpu","cpu"],["cuda","cuda"]])}
+        ${s("Compute type", "stt_whisper_compute_type", st.whisper.compute_type, [["int8","int8"],["float16","float16"],["float32","float32"]])}
+        ${f("OpenAI base_url", "stt_openai_base_url", st.openai.base_url, {full:true, placeholder:"https://api.openai.com/v1"})}
+        ${f("OpenAI api_key", "stt_openai_api_key", "", {full:true, type:"password", placeholder:st.openai.api_key})}
+        ${s("OpenAI model", "stt_openai_model", st.openai.model, [["whisper-1","whisper-1"],["whisper-1-2025-02-28","whisper-1-2025-02-28"]])}
+      </div>
+      <div class="cfg-note">First use of a new Whisper model downloads it once (a few seconds to a minute).</div>
+    </div>
+
+    <div class="cfg-section">
+      <h3>🧠 LLM (interpret answers &amp; explain words)</h3>
+      <div class="sub">Any OpenAI-compatible chat model. If left blank, the app uses the curated data + a simple built-in judge.</div>
+      <div class="cfg-grid">
+        ${f("Base URL", "llm_base_url", l.base_url, {full:true, placeholder:"https://api.openai.com/v1  (or http://localhost:11434/v1 for Ollama)"})}
+        ${f("API key", "llm_api_key", "", {full:true, type:"password", placeholder:l.api_key})}
+        ${f("Model", "llm_model", l.model, {full:true, placeholder:"gpt-4o-mini"})}
+        ${f("Temperature", "llm_temperature", l.temperature, {type:"number", min:0})}
+      </div>
+      <div class="cfg-note">Ollama example → base <b>http://localhost:11434/v1</b>, model <b>llama3.1</b>, no key needed.</div>
+    </div>
+  `;
+}
+
+async function saveConfig() {
+  const body = $("#configBody");
+  const g = (name) => { const el = body.querySelector(`[name="${name}"]`); return el ? el.value : ""; };
+  const gnum = (name) => { const v = parseFloat(g(name)); return isNaN(v) ? 0.3 : v; };
+
+  const tts = {
+    provider: g("tts_provider"),
+    kokoro: { voice: g("tts_kokoro_voice") },
+    openai: { base_url: g("tts_openai_base_url"), model: g("tts_openai_model"), voice: g("tts_openai_voice") },
+  };
+  if (g("tts_openai_api_key")) tts.openai.api_key = g("tts_openai_api_key");
+  const stt = {
+    provider: g("stt_provider"),
+    whisper: { model: g("stt_whisper_model"), device: g("stt_whisper_device"), compute_type: g("stt_whisper_compute_type") },
+    openai: { base_url: g("stt_openai_base_url"), model: g("stt_openai_model") },
+  };
+  if (g("stt_openai_api_key")) stt.openai.api_key = g("stt_openai_api_key");
+  const llm = { base_url: g("llm_base_url"), model: g("llm_model"), temperature: gnum("llm_temperature") };
+  if (g("llm_api_key")) llm.api_key = g("llm_api_key");
+
+  const btn = $("#configSave");
+  btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    await api("/api/config", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tts, stt, llm }),
+    });
+    refreshVoices();
+    updateStatusPill();
+    closeConfig();
+  } catch (e) {
+    alert("Save failed: " + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = "Save & apply";
+  }
+}
+
+/* ------------------------------------------------------------------- boot */
+async function refreshVoices() {
+  let voices = [];
+  try { voices = (await api("/api/voices")).voices || []; } catch (_) {}
+  const sel = $("#voiceSelect");
+  sel.innerHTML = voices.map((v) => `<option value="${v}">${v}</option>`).join("") || `<option>af_heart</option>`;
+  const pref = sel.dataset.pref;
+  if (pref && voices.includes(pref)) sel.value = pref;
+  sel.dataset.pref = sel.value;
+}
+
+async function updateStatusPill() {
+  const pill = $("#statusPill");
+  try {
+    const h = await api("/api/health");
+    const parts = [];
+    if (h.llm) parts.push("LLM");
+    if (h.tts.configured) parts.push("TTS");
+    if (h.stt.configured) parts.push("STT");
+    pill.textContent = parts.length ? "ready: " + parts.join(" · ") : "running (set LLM for full features)";
+    pill.className = "pill " + (h.llm ? "ok" : "warn");
+    $("#footNote").textContent = h.llm
+      ? `TTS: ${h.tts.model} · STT: ${h.stt.model} · LLM: ${h.llm}`
+      : "No LLM configured — interpretation uses a built-in judge and word facts come from the list. Add one in Settings for richer answers.";
+  } catch (_) {
+    pill.textContent = "offline"; pill.className = "pill warn";
+  }
+}
+
+function nextWord() { state.pos = (state.pos + 1) % Math.max(1, state.words.length); showWord(); }
+function prevWord() { state.pos = (state.pos - 1 + state.words.length) % Math.max(1, state.words.length); showWord(); }
+function shuffleWords() {
+  for (let i = state.order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [state.order[i], state.order[j]] = [state.order[j], state.order[i]];
+  }
+  state.pos = 0; showWord();
+}
+
+function escapeHtml(s) { return (s == null ? "" : String(s)).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function escapeAttr(s) { return escapeHtml(s); }
+
+async function init() {
+  const data = await api("/api/categories");
+  state.categories = data.categories.map((c) => ({ name: c, count: data.counts[c] }));
+  state.selected = new Set(data.categories); // default: all
+  renderDifficulty();
+  await reloadWords();
+  await refreshVoices();
+  updateStatusPill();
+
+  $("#nextBtn").onclick = nextWord;
+  $("#prevBtn").onclick = prevWord;
+  $("#shuffleBtn").onclick = shuffleWords;
+  $("#listenBtn").onclick = listenWord;
+  $("#revealBtn").onclick = revealSpelling;
+  $("#recordBtn").onclick = toggleRecord;
+  $$(".ask-chip").forEach((c) => (c.onclick = () => askQuestion(c.dataset.q)));
+  $("#freeAskBtn").onclick = askFree;
+  $("#freeAskInput").addEventListener("keydown", (e) => { if (e.key === "Enter") askFree(); });
+  $("#configBtn").onclick = openConfig;
+  $("#configCancel").onclick = closeConfig;
+  $("#configSave").onclick = saveConfig;
+  $$("#configModal [data-close]").forEach((el) => (el.onclick = closeConfig));
+  $("#clearLogBtn").onclick = () => { state.history = []; renderHistory(); };
+  $("#voiceSelect").onchange = () => {};
+  document.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT") return;
+    if (e.key === "ArrowRight") nextWord();
+    if (e.key === "ArrowLeft") prevWord();
+    if (e.key === "l") listenWord();
+  });
+}
+
+init().catch((e) => { alert("Startup error: " + e.message); });

@@ -1,0 +1,37 @@
+{
+  "app_name": "Spelling Bee Studio",
+  "tts": {
+    "provider": "kokoro",
+    "kokoro": {
+      "model": "models/kokoro/model.onnx",
+      "voices": "models/kokoro/voices-v1.0.bin",
+      "voice": "af_heart"
+    },
+    "openai": {
+      "base_url": "",
+      "api_key": "",
+      "model": "tts-1",
+      "voice": "alloy"
+    }
+  },
+  "stt": {
+    "provider": "whisper",
+    "whisper": {
+      "model": "medium.en",
+      "device": "cpu",
+      "compute_type": "int8"
+    },
+    "openai": {
+      "base_url": "",
+      "api_key": "",
+      "model": "whisper-1"
+    }
+  },
+  "llm": {
+    "base_url": "",
+    "api_key": "",
+    "model": "",
+    "temperature": 0.3,
+    "max_tokens": 600
+  }
+}

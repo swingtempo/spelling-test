@@ -1,0 +1,35 @@
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Downloaded models (re-fetch with `python download_models.py`)
+models/
+
+# Live config holds secrets (API keys) -- keep out of VCS.
+# Ship a template instead: config.example.json
+config.json
+
+# Logs & scratch
+*.log
+*.wav
+*.mp3
+*.webm
+test/
+ui_*.png
+*.part
+
+# Node (dev tooling only)
+node_modules/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# HuggingFace / whisper caches (if any inside the project)
+.cache/
