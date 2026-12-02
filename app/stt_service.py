@@ -63,12 +63,11 @@ class STTService:
     def device_in_use(self) -> Optional[str]:
         """The device Whisper is (or will be) running on, for the health UI.
         Before the model is loaded, report what's configured; after, the actual."""
-        cfg = config.get()
-        if cfg.stt.provider != "whisper":
+        if self._resolve_provider() != "whisper":
             return None
         if self._whisper is not None:
-            return self._resolved_device or cfg.stt.whisper.device
-        return cfg.stt.whisper.device
+            return self._resolved_device or config.get().stt.whisper.device
+        return config.get().stt.whisper.device
 
     # -- audio decoding ------------------------------------------------------
     def decode_to_16k(self, data: bytes) -> np.ndarray:
