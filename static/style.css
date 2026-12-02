@@ -94,6 +94,7 @@ body {
 .btn.primary:hover { filter: brightness(1.05); }
 .btn.ghost { background: transparent; }
 .btn.small { padding: 7px 12px; font-size: 13px; }
+.btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .btn.record-btn {
   background: linear-gradient(90deg,#e24b43,#ff7a5c); color:#fff; border:none;
   padding: 12px 22px; font-size: 15px; box-shadow: 0 4px 14px rgba(226,75,67,.35);

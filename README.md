@@ -85,6 +85,13 @@ persists to `config.json`), or with environment variables.
   female/male). Default `af_heart`.
 * **`openai`** — any OpenAI-compatible server exposing `POST /audio/speech`
   (OpenAI `tts-1`, Groq, etc.). Set `base_url`, `api_key`, `model`, `voice`.
+* **`espeak`** — the [espeak-ng](https://github.com/espeak-ng/espeak-ng) engine, shipped
+  with the [espeakng-loader](https://pypi.org/project/espeakng-loader/) package (no
+  separate install). Robotic, but it can be **told how to say a word**: the app's
+  **🐜 espeak** button forces this engine and feeds it the word's phoneme string from
+  the list, so the exact reading is reproduced. Use it when you want to *drill a
+  specific pronunciation* — Kokoro (the default) can't be told how to say a word, it
+  just says what it thinks.
 
 ```json
 { "tts": { "provider": "kokoro",

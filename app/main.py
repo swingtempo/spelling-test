@@ -59,6 +59,8 @@ class TTSRequest(BaseModel):
     word: str
     voice: Optional[str] = None
     text: Optional[str] = None  # optional override (e.g. read the definition)
+    provider: Optional[str] = None  # force a specific engine (e.g. "espeak")
+    phoneme_text: Optional[str] = None  # e.g. the word's pronunciation as /vi dʒ ə l ə n t/ (espeak)
 
 
 class InterpretRequest(BaseModel):
@@ -127,9 +129,12 @@ async def api_tts(req: TTSRequest):
     if not text:
         raise HTTPException(400, "word or text required")
     try:
-        audio = await anyio.to_thread.run_sync(tts.synthesize, text, req.voice)
+        audio = await anyio.to_thread.run_sync(
+            tts.synthesize, text, req.voice, req.provider, req.phoneme_text)
     except FileNotFoundError as exc:
         raise HTTPException(500, f"TTS model not found. Run `python download_models.py`. ({exc})")
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc))
     except Exception as exc:
         raise HTTPException(502, f"TTS failed: {exc}")
     return Response(content=audio, media_type="audio/wav")
