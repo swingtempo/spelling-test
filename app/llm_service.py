@@ -202,7 +202,16 @@ Return ONLY this JSON object (no prose, no code fences):
 
         ``question`` is one of: ``definition``, ``part_of_speech``,
         ``language_of_origin``, ``example_sentence``.
+
+        Part of speech, language of origin and example sentences are served
+        **verbatim from the curated CSV** — the LLM is never allowed to
+        paraphrase them or invent its own example sentences. (``definition``
+        may still be expanded by the LLM.)
         """
+        if question in ("part_of_speech", "language_of_origin", "example_sentence"):
+            direct = _direct_answer(word, question)
+            if direct:
+                return {"answer": direct, "source": "csv", "question": question}
         llm = self._chat(self._ask_messages(word, question), temperature=0.4, max_tokens=400)
         if llm is None:
             answer = _direct_answer(word, question)
@@ -249,7 +258,9 @@ Return ONLY this JSON object (no prose, no code fences):
             "You are a helpful language coach. Answer the student's question about "
             "the word, grounded in the data provided but expanded with your own "
             "knowledge. Keep it to 2-5 sentences and give a short example where it "
-            "helps."
+            "helps. When the student asks about the part of speech, the language "
+            "of origin, or an example sentence, use the values given below VERBATIM "
+            "and do not invent your own example sentences."
         )
         user = (
             f"Word: \"{word.word}\"\n"
@@ -274,10 +285,11 @@ _QUESTION_LABEL = {
 def _direct_answer(word: Word, question: str) -> str:
     if question == "definition":
         return f"{word.word}: {word.definition}"
+    # Verbatim curated values — no framing, no paraphrasing.
     if question == "part_of_speech":
-        return f"\"{word.word}\" is a {word.part_of_speech}."
+        return word.part_of_speech
     if question == "language_of_origin":
-        return f"\"{word.word}\" comes from {word.language_of_origin}."
+        return word.language_of_origin
     if question == "example_sentence":
         return word.example_sentence
     return ""
