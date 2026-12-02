@@ -22,6 +22,7 @@ import numpy as np
 import requests
 
 from .config import config
+from .whisper_cpp_service import WhisperCppUnavailable, whisper_cpp
 
 
 class STTService:
@@ -210,6 +211,12 @@ class STTService:
     # -- public API ----------------------------------------------------------
     def transcribe(self, data: bytes) -> Dict:
         cfg = config.get()
+        if cfg.stt.provider == "whisper_cpp":
+            try:
+                return whisper_cpp.transcribe(data)
+            except WhisperCppUnavailable as exc:
+                print(f"[stt] whisper.cpp unavailable ({exc}); falling back to faster-whisper (CPU)")
+                return self.transcribe_whisper(data)
         if cfg.stt.provider == "whisper":
             return self.transcribe_whisper(data)
         return self.transcribe_openai(data)

@@ -213,13 +213,28 @@ pipeline).
 
 ### GPU (optional, much faster STT)
 
-If the box has an NVIDIA GPU, set in `config.json`:
+**NVIDIA GPU** — set in `config.json` (or it happens automatically with `device: "auto"`):
 
 ```json
 { "stt": { "whisper": { "device": "cuda", "compute_type": "float16" } } }
 ```
 
 (Whisper via faster-whisper then runs on the GPU; Kokoro TTS is fine on CPU.)
+
+**AMD / Intel GPU (e.g. a Radeon RX 9070)** — CUDA doesn't apply, so use the
+**whisper.cpp** backend, which can run on the GPU via **Vulkan** (or on the CPU):
+
+1. `./start.sh` already builds whisper.cpp with `-DGGML_VULKAN=1` and fetches the
+   `ggml-medium.en.bin` model into `models/whisper_cpp/` (best-effort; needs
+   `cmake` + a C++ compiler). There's also a ready-made Docker image:
+   `ghcr.io/ggml-org/whisper.cpp:main-vulkan`.
+2. Set the STT provider to `whisper_cpp`:
+   ```json
+   { "stt": { "provider": "whisper_cpp" } }
+   ```
+   It runs whisper.cpp on the Vulkan GPU when available and automatically
+   falls back to CPU (or to faster-whisper) if the build is missing, so the app
+   never breaks. Check the device it's using at `GET /api/health`.
 
 ### Run as a service (systemd)
 

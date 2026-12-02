@@ -45,6 +45,35 @@ echo "[setup] Ensuring model files are present..."
 echo "[setup] Ensuring self-signed certificate is present (idempotent)..."
 "$PY" make_cert.py
 
+# 3c. whisper.cpp (optional GPU backend) ------------------------------------
+#     Builds the whisper.cpp CLI with Vulkan (AMD/Intel) and downloads the
+#     ggml model into models/whisper_cpp/. Used by STT provider 'whisper_cpp'.
+#     BEST-EFFORT: on any failure we skip it and the app falls back to the
+#     built-in faster-whisper on CPU, so startup never breaks.
+echo "[setup] Building whisper.cpp (optional Vulkan/CUDA GPU backend)..."
+WCPP=third_party/whisper.cpp
+if command -v cmake >/dev/null 2>&1 && command -v git >/dev/null 2>&1 \
+   && command -v g++ >/dev/null 2>&1 || command -v clang++ >/dev/null 2>&1; then
+  if [ ! -d "$WCPP/.git" ]; then
+    git clone --depth 1 https://github.com/ggerganov/whisper.cpp "$WCPP" 2>/dev/null || true
+  fi
+  # Vulkan works on AMD/Intel (and NVIDIA). Add -DGGML_CUDA=1 for an NVIDIA box.
+  cmake -S "$WCPP" -B "$WCPP/build" -DGGML_VULKAN=1 -DCMAKE_BUILD_TYPE=Release >/dev/null 2>&1 || true
+  cmake --build "$WCPP/build" -j"$(nproc 2>/dev/null || echo 4)" >/dev/null 2>&1 || true
+  mkdir -p models/whisper_cpp
+  bash "$WCPP/models/download-ggml-model.sh" medium.en >/dev/null 2>&1 \
+    || python3 "$WCPP/models/download-ggml-model.py" medium.en >/dev/null 2>&1 || true
+  [ -f "$WCPP/models/ggml-medium.en.bin" ] && cp -f "$WCPP/models/ggml-medium.en.bin" models/whisper_cpp/ 2>/dev/null || true
+  if [ -f "$WCPP/build/bin/whisper-cli" ]; then
+    cp -f "$WCPP/build/bin/whisper-cli" models/whisper_cpp/ 2>/dev/null
+    echo "        whisper.cpp ready -> models/whisper_cpp/ (Vulkan)"
+  else
+    echo "        whisper.cpp build incomplete; the app will use faster-whisper (CPU)."
+  fi
+else
+  echo "        cmake/git/compiler not all present - skipping whisper.cpp (app uses faster-whisper CPU)."
+fi
+
 # 4. configuration -------------------------------------------------------
 if [ ! -f config.json ]; then
   echo "[setup] Creating config.json from config.example.json"

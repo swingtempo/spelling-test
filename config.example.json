@@ -21,6 +21,12 @@
       "device": "auto",
       "compute_type": "auto"
     },
+    "whisper_cpp": {
+      "model": "ggml-medium.en.bin",
+      "binary": "whisper-cli",
+      "language": "en",
+      "threads": 0
+    },
     "openai": {
       "base_url": "",
       "api_key": "",

@@ -118,6 +118,7 @@ class STTWhisper:
     compute_type: str = "auto"  # "auto" | "int8" | "float16" | "float32" (auto = f16 on CUDA, int8 on CPU)
 
 
+@dataclass
 class STTWhisperCpp:
     # File names inside models/whisper_cpp/ (built/downloaded by start.sh).
     model: str = "ggml-medium.en.bin"
@@ -170,7 +171,7 @@ class AppConfig:
 
     @property
     def stt_configured(self) -> bool:
-        if self.stt.provider == "whisper":
+        if self.stt.provider in ("whisper", "whisper_cpp"):
             return True
         return bool(self.stt.openai.base_url and self.stt.openai.model)
 
@@ -289,6 +290,12 @@ class Config:
                     model=d["stt"]["whisper"]["model"],
                     device=d["stt"]["whisper"]["device"],
                     compute_type=d["stt"]["whisper"]["compute_type"],
+                ),
+                whisper_cpp=STTWhisperCpp(
+                    model=d["stt"]["whisper_cpp"]["model"],
+                    binary=d["stt"]["whisper_cpp"]["binary"],
+                    language=d["stt"]["whisper_cpp"]["language"],
+                    threads=int(d["stt"]["whisper_cpp"]["threads"]),
                 ),
                 openai=STTOpenAI(
                     base_url=d["stt"]["openai"]["base_url"],

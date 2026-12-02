@@ -1,0 +1,178 @@
+"""Optional Whisper via ``whisper.cpp`` (ggml) — Vulkan / CUDA / CPU.
+
+On the target machine (e.g. an AMD-GPU Linux box) ``start.sh`` builds
+whisper.cpp with ``-DGGML_VULKAN=1`` and drops the CLI + model into
+``models/whisper_cpp/``. This provider runs that CLI on a 16-bit WAV and reads
+the transcript.
+
+It is used only when ``stt.provider == "whisper_cpp"``. When the binary or
+model is missing (or a run fails) it raises ``WhisperCppUnavailable``; the
+caller (``stt_service``) then falls back to the built-in faster-whisper on CPU,
+so the app never breaks.
+"""
+
+from __future__ import annotations
+
+import io
+import subprocess
+import tempfile
+import threading
+import wave
+from pathlib import Path
+from typing import Dict, Optional
+
+from .config import ROOT, config
+
+
+class WhisperCppUnavailable(RuntimeError):
+    """Raised when whisper.cpp isn't built/present or a run fails."""
+
+
+class WhisperCppService:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    # -- locating the built artifacts --------------------------------------
+    def _dir(self) -> Path:
+        return ROOT / "models" / "whisper_cpp"
+
+    def _resolve_binary(self) -> Optional[Path]:
+        name = config.get().stt.whisper_cpp.binary
+        d = self._dir()
+        for candidate in (d / name, d / (name + ".exe")):
+            if candidate.exists():
+                return candidate
+        return None
+
+    def _paths(self) -> tuple[Optional[Path], Path]:
+        wc = config.get().stt.whisper_cpp
+        d = self._dir()
+        return self._resolve_binary(), d / wc.model
+
+    def is_available(self) -> bool:
+        binary, model = self._paths()
+        return binary is not None and model.exists()
+
+    # -- audio -> 16-bit mono WAV (whisper-cli requires 16-bit WAV) --------
+    @staticmethod
+    def _audio_to_int16_wav(data: bytes) -> bytes:
+        import av
+        import numpy as np
+
+        with av.open(io.BytesIO(data), mode="r") as container:
+            if not container.streams.audio:
+                raise ValueError("No audio stream in the uploaded file")
+            stream = container.streams.audio[0]
+            frames = []
+            for f in container.decode(audio=0):
+                raw = f.to_ndarray()
+                mono = raw.mean(axis=0) if raw.ndim == 2 else raw
+                mono = mono.astype("float32")
+                if raw.dtype == np.int16:
+                    mono = mono / 32768.0
+                elif raw.dtype == np.int32:
+                    mono = mono / 2147483648.0
+                elif raw.dtype == np.uint8:
+                    mono = (mono - 128.0) / 128.0
+                frames.append(mono)
+            if not frames:
+                raise ValueError("Could not decode audio")
+            arr = np.concatenate(frames, axis=0)
+            target = int(stream.rate)
+            if target != 16000:
+                n = int(len(arr) * 16000 / target)
+                arr = np.interp(np.linspace(0, len(arr) - 1, n), np.arange(len(arr)), arr)
+        arr = np.clip(arr, -1.0, 1.0)
+        pcm = (arr * 32767).astype("<i2")
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(pcm.tobytes())
+        return buf.getvalue()
+
+    # -- public API --------------------------------------------------------
+    def transcribe(self, data: bytes) -> Dict:
+        binary, model = self._paths()
+        if binary is None:
+            raise WhisperCppUnavailable(
+                "whisper-cli not found in models/whisper_cpp/ - run start.sh to build it"
+            )
+        if not model.exists():
+            raise WhisperCppUnavailable(
+                f"whisper model '{model.name}' not found in models/whisper_cpp/ - run start.sh to download it"
+            )
+
+        cfg = config.get()
+        wc = cfg.stt.whisper_cpp
+        with tempfile.TemporaryDirectory(prefix="spstt-wcpp-") as tmp:
+            wav_path = Path(tmp) / "clip.wav"
+            wav_path.write_bytes(self._audio_to_int16_wav(data))
+
+            cmd = [str(binary), "-m", str(model), "-f", str(wav_path)]
+            if wc.language not in ("", "auto"):
+                cmd += ["-l", wc.language]
+            if wc.threads and wc.threads > 0:
+                cmd += ["-t", str(wc.threads)]
+            # -nt: no timestamps, -ot: write a .txt transcript, -of: where to put it
+            cmd += ["-nt", "-ot", "-of", tmp]
+
+            with self._lock:
+                try:
+                    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+                except subprocess.TimeoutExpired:
+                    raise WhisperCppUnavailable("whisper-cli timed out")
+
+            # Prefer the .txt file the CLI wrote; fall back to stdout.
+            text = ""
+            txt_files = list(Path(tmp).glob("*.txt"))
+            if txt_files:
+                text = txt_files[0].read_text().strip()
+            if not text:
+                text = self._parse_stdout(proc.stdout)
+
+            combined = (proc.stdout or "") + (proc.stderr or "")
+            if "VULKAN = 1" in combined:
+                device = "vulkan"
+            elif "CUDA = 1" in combined or "CUDA_COMPUTE" in combined:
+                device = "cuda"
+            else:
+                device = "cpu"
+
+            if not text and proc.returncode != 0:
+                raise WhisperCppUnavailable(
+                    f"whisper-cli exited {proc.returncode}: {(proc.stderr or proc.stdout)[-300:]}"
+                )
+
+            return {
+                "text": text,
+                "language": wc.language or "en",
+                "backend": "whisper.cpp",
+                "device": device,
+                "model": wc.model,
+            }
+
+    @staticmethod
+    def _parse_stdout(stdout: str) -> str:
+        """Best-effort: pull the transcription out of whisper-cli stdout."""
+        if not stdout:
+            return ""
+        lines = []
+        for line in stdout.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            if s.startswith(
+                (
+                    "system_info:", "[whisper]", "whisper_init", "main: processing",
+                    "whisper_ctx_init", "whisper_state",
+                )
+            ):
+                continue
+            lines.append(s)
+        return " ".join(lines).strip()
+
+
+# Module-level singleton.
+whisper_cpp = WhisperCppService()
