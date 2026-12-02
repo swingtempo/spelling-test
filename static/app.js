@@ -46,6 +46,15 @@ function playBlob(blob) {
   audioEl.onended = () => URL.revokeObjectURL(url);
 }
 
+// Stop whatever is playing; the button is only enabled while audio plays.
+function stopAudio() {
+  if (!audioEl.paused) audioEl.pause();
+}
+
+audioEl.addEventListener("play", () => { $("#stopBtn").disabled = false; });
+audioEl.addEventListener("pause", () => { $("#stopBtn").disabled = true; });
+audioEl.addEventListener("ended", () => { $("#stopBtn").disabled = true; });
+
 async function tts(text, voice, provider) {
   const body = { word: "", text, voice: voice || currentVoice() };
   if (provider) body.provider = provider;  // override the configured engine
@@ -824,6 +833,7 @@ async function init() {
   $("#shuffleBtn").onclick = shuffleWords;
   $("#listenBtn").onclick = listenWord;
   $("#espeakBtn").onclick = listenEspeak;
+  $("#stopBtn").onclick = stopAudio;
   $("#revealBtn").onclick = revealSpelling;
   $("#recordBtn").onclick = toggleRecord;
   $("#typeBtn").onclick = submitTyped;
@@ -841,6 +851,7 @@ async function init() {
   $("#clearLogBtn").onclick = () => { state.history = []; renderHistory(); };
   $("#voiceSelect").onchange = () => {};
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { stopAudio(); return; }  // works even while typing
     if (e.target.tagName === "INPUT") return;
     if (e.key === "ArrowRight") nextWord();
     if (e.key === "ArrowLeft") prevWord();
