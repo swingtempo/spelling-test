@@ -48,10 +48,17 @@ function playBlob(blob) {
 
 async function tts(text, voice) {
   const body = { word: "", text, voice: voice || currentVoice() };
+  if (state.espeakForce) body.provider = "espeak";  // force the espeak-ng engine
   const blob = await api("/api/tts", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   return blob;
+}
+
+/* The CSV's "IPA-ish" pronunciation is already close to espeak-ng's phoneme
+   alphabet; just join the syllables and map j -> dʒ. */
+function espeakPhones(p) {
+  return "/" + p.split("-").map((s) => s.replace(/j/g, "dʒ")).join(" ") + "/";
 }
 
 function currentVoice() { return $("#voiceSelect").value || "af_heart"; }
@@ -129,7 +136,18 @@ async function listenWord() {
   const btn = $("#listenBtn");
   btn.disabled = true; btn.textContent = "🎧 Playing…";
   try {
-    playBlob(await tts(`The word is: ${w.word}`, currentVoice()));
+    // Forced espeak-ng: read the word using its pronunciation from the list
+    // (exact reading, robotic voice). Fall back to the word itself if the
+    // phoneme string can't be read.
+    if (state.espeakForce && w.pronunciation) {
+      try {
+        playBlob(await tts(espeakPhones(w.pronunciation), currentVoice()));
+      } catch (_) {
+        playBlob(await tts(`The word is: ${w.word}`, currentVoice()));
+      }
+    } else {
+      playBlob(await tts(`The word is: ${w.word}`, currentVoice()));
+    }
   } catch (e) {
     alert("Could not generate audio: " + e.message);
   } finally {
@@ -630,7 +648,7 @@ async function loadConfigForm() {
       <h3>🔊 Text-to-Speech</h3>
       <div class="sub">How the app reads the word aloud. Kokoro (built-in) has the best natural English pronunciation.</div>
       <div class="cfg-grid">
-        ${s("Provider", "tts_provider", t.provider, [["kokoro", "Kokoro (built-in)"], ["openai", "OpenAI-compatible server"]])}
+        ${s("Provider", "tts_provider", t.provider, [["kokoro", "Kokoro (built-in)"], ["openai", "OpenAI-compatible server"], ["espeak", "espeak-ng (robotic, exact pronunciation)"]])}
         ${f("Voice", "tts_kokoro_voice", t.kokoro.voice, {full:true})}
         ${f("OpenAI base_url", "tts_openai_base_url", t.openai.base_url, {full:true, placeholder:"https://api.openai.com/v1"})}
         ${f("OpenAI api_key", "tts_openai_api_key", "", {full:true, type:"password", placeholder:t.openai.api_key})}
@@ -761,6 +779,10 @@ async function init() {
   $("#prevBtn").onclick = prevWord;
   $("#shuffleBtn").onclick = shuffleWords;
   $("#listenBtn").onclick = listenWord;
+  $("#engineBtn").onclick = () => {
+    state.espeakForce = !state.espeakForce;
+    $("#engineBtn").classList.toggle("active", state.espeakForce);
+  };
   $("#revealBtn").onclick = revealSpelling;
   $("#recordBtn").onclick = toggleRecord;
   $("#typeBtn").onclick = submitTyped;

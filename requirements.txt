@@ -14,6 +14,10 @@ pydantic==2.14.4
 # Kokoro-82M (ONNX) — the most natural, correctly-pronounced open English TTS.
 kokoro-onnx==0.6.1
 onnxruntime==1.32.0
+# espeak-ng — a third engine, selectable per-request (the "🐜 espeak" button):
+# robotic, but reads a word from its phoneme string, so the exact reading in
+# the list is reproduced (Kokoro can't be told how to say a word).
+espeakng-loader==0.2.4
 
 # --- Speech-to-text (built-in) -------------------------------------------
 # faster-whisper — fast CPU Whisper. Default model: medium.en.

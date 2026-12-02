@@ -63,6 +63,14 @@ def _default_config() -> Dict[str, Any]:
                 # "auto" = float16 on CUDA / int8 on CPU (good speed + size balance).
                 "compute_type": "auto",
             },
+            # whisper.cpp (ggml): built + model placed in models/whisper_cpp/ by
+            # start.sh. Use a Vulkan build for AMD/Intel GPUs, or CUDA for NVIDIA.
+            "whisper_cpp": {
+                "model": "ggml-medium.en.bin",
+                "binary": "whisper-cli",
+                "language": "en",
+                "threads": 0,
+            },
             "openai": {
                 "base_url": "",
                 "api_key": "",
@@ -110,6 +118,14 @@ class STTWhisper:
     compute_type: str = "auto"  # "auto" | "int8" | "float16" | "float32" (auto = f16 on CUDA, int8 on CPU)
 
 
+class STTWhisperCpp:
+    # File names inside models/whisper_cpp/ (built/downloaded by start.sh).
+    model: str = "ggml-medium.en.bin"
+    binary: str = "whisper-cli"
+    language: str = "en"
+    threads: int = 0  # 0 = let whisper.cpp auto-detect
+
+
 @dataclass
 class STTOpenAI:
     base_url: str = ""
@@ -119,8 +135,9 @@ class STTOpenAI:
 
 @dataclass
 class STTConfig:
-    provider: str = "whisper"
+    provider: str = "whisper"  # "whisper" (faster-whisper) | "whisper_cpp" (Vulkan/CUDA/CPU) | "openai"
     whisper: STTWhisper = field(default_factory=STTWhisper)
+    whisper_cpp: STTWhisperCpp = field(default_factory=STTWhisperCpp)
     openai: STTOpenAI = field(default_factory=STTOpenAI)
 
 
