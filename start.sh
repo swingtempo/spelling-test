@@ -13,13 +13,22 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-command -v python3 >/dev/null 2>&1 || {
-  echo "[error] python3 not found. Install Python 3.10+ first."; exit 1; }
+# kokoro-onnx supports Python 3.10-3.13, so prefer an explicit interpreter
+# (on some systems `python3` is 3.14+, which breaks the install).
+PYTHON_BIN=""
+for cand in python3.13 python3.12 python3.11 python3.10 python3; do
+  if command -v "$cand" >/dev/null 2>&1; then
+    PYTHON_BIN=$(command -v "$cand")
+    break
+  fi
+done
+[ -n "$PYTHON_BIN" ] || { echo "[error] no python3 interpreter found. Install Python 3.10+ first."; exit 1; }
+echo "[setup] Using interpreter: $PYTHON_BIN ($($PYTHON_BIN --version))"
 
 # 1. virtualenv -----------------------------------------------------------
 if [ ! -f venv/bin/python ]; then
   echo "[setup] Creating virtualenv..."
-  python3 -m venv venv
+  "$PYTHON_BIN" -m venv venv
 fi
 PY=venv/bin/python
 
