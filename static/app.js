@@ -661,7 +661,7 @@ async function loadConfigForm() {
       <h3>🎙 Speech-to-Text</h3>
       <div class="sub">Turns your spoken answer into text. Whisper (built-in) runs locally; OpenAI-compatible works remotely.</div>
       <div class="cfg-grid">
-        ${s("Provider", "stt_provider", st.provider, [["whisper", "Whisper — faster-whisper (CUDA/CPU)"], ["whisper_cpp", "Whisper.cpp (Vulkan/CUDA/CPU)"], ["openai", "OpenAI-compatible server"]])}
+        ${s("Provider", "stt_provider", st.provider, [["auto", "Auto — best available (whisper.cpp GPU if built, else faster-whisper)"], ["whisper", "Whisper — faster-whisper (CUDA/CPU)"], ["whisper_cpp", "Whisper.cpp (Vulkan/CUDA/CPU)"], ["openai", "OpenAI-compatible server"]])}
         ${s("Whisper model", "stt_whisper_model", st.whisper.model, whisperModels)}
         ${s("Device", "stt_whisper_device", st.whisper.device, [["auto","auto — CUDA if a GPU is present, else CPU"],["cuda","cuda (NVIDIA GPU)"],["cpu","cpu"]])}
         ${s("Compute type", "stt_whisper_compute_type", st.whisper.compute_type, [["auto","auto — f16 on CUDA, int8 on CPU"],["int8","int8"],["float16","float16"],["float32","float32"]])}

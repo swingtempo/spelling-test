@@ -27,7 +27,8 @@ from app.tts_service import tts
 def _warmup() -> None:
     """Load the built-in models in a background thread."""
     cfg = config.get()
-    if cfg.stt.provider == "whisper":
+    resolved = stt._resolve_provider()
+    if resolved == "whisper":
         try:
             print(f"[warmup] loading Whisper model '{cfg.stt.whisper.model}' ...")
             stt._ensure_whisper(cfg.stt.whisper.model, cfg.stt.whisper.device,
@@ -35,6 +36,8 @@ def _warmup() -> None:
             print("[warmup] Whisper ready.")
         except Exception as exc:  # pragma: no cover
             print(f"[warmup] Whisper warmup failed: {exc}")
+    elif resolved == "whisper_cpp":
+        print("[warmup] using whisper.cpp (Vulkan/CUDA/CPU) - no model warmup needed")
     if cfg.tts.provider == "kokoro":
         try:
             print(f"[warmup] loading Kokoro model ...")
@@ -86,8 +89,9 @@ def main() -> None:
     print("  Spelling Bee Studio")
     print(f"  TTS : {cfg.tts.provider}"
           + (f"  ({cfg.tts.kokoro.voice})" if cfg.tts.provider == "kokoro" else ""))
-    print(f"  STT : {cfg.stt.provider}"
-          + (f"  ({cfg.stt.whisper.model})" if cfg.stt.provider == "whisper" else ""))
+    d = stt.describe()
+    print(f"  STT : {d.get('provider', cfg.stt.provider)} -> {d.get('resolved', '')}"
+          + (f"  ({d.get('device', '')})" if "device" in d else ""))
     print(f"  LLM : {'configured -> ' + cfg.llm.model if cfg.llm_configured else 'NOT configured (using CSV + heuristic fallback)'}")
     ssl = _ssl_paths()
     scheme = "https" if ssl else "http"

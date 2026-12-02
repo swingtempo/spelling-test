@@ -94,12 +94,7 @@ def health():
             "configured": cfg.tts_configured,
             "model": cfg.tts.kokoro.model if cfg.tts.provider == "kokoro" else cfg.tts.openai.model,
         },
-        "stt": {
-            "provider": cfg.stt.provider,
-            "configured": cfg.stt_configured,
-            "model": cfg.stt.whisper.model if cfg.stt.provider == "whisper" else cfg.stt.openai.model,
-            **({"device": stt.device_in_use()} if cfg.stt.provider == "whisper" else {}),
-        },
+        "stt": {"configured": cfg.stt_configured, **stt.describe()},
     }
 
 

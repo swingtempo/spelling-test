@@ -209,15 +209,41 @@ class STTService:
         }
 
     # -- public API ----------------------------------------------------------
-    def transcribe(self, data: bytes) -> Dict:
+    def _resolve_provider(self) -> str:
+        """Pick the backend. 'auto' = whisper.cpp if it's built, else faster-whisper.
+        An explicit provider (whisper / whisper_cpp / openai) is always honored."""
+        p = config.get().stt.provider
+        if p == "auto":
+            return "whisper_cpp" if whisper_cpp.is_available() else "whisper"
+        return p
+
+    def describe(self) -> Dict:
+        resolved = self._resolve_provider()
         cfg = config.get()
-        if cfg.stt.provider == "whisper_cpp":
+        out: Dict = {"provider": cfg.stt.provider, "resolved": resolved}
+        if resolved == "whisper":
+            out["model"] = cfg.stt.whisper.model
+            out["device"] = self.device_in_use()
+        elif resolved == "whisper_cpp":
+            out["model"] = cfg.stt.whisper_cpp.model
+            out["device"] = (
+                "vulkan/cuda/cpu (auto)"
+                if whisper_cpp.is_available()
+                else "not built (falls back to faster-whisper)"
+            )
+        else:  # openai
+            out["model"] = cfg.stt.openai.model
+        return out
+
+    def transcribe(self, data: bytes) -> Dict:
+        provider = self._resolve_provider()
+        if provider == "whisper_cpp":
             try:
                 return whisper_cpp.transcribe(data)
             except WhisperCppUnavailable as exc:
                 print(f"[stt] whisper.cpp unavailable ({exc}); falling back to faster-whisper (CPU)")
                 return self.transcribe_whisper(data)
-        if cfg.stt.provider == "whisper":
+        if provider == "whisper":
             return self.transcribe_whisper(data)
         return self.transcribe_openai(data)
 

@@ -50,8 +50,10 @@ def _default_config() -> Dict[str, Any]:
             },
         },
         "stt": {
-            # "whisper" = built-in (faster-whisper) | "openai" = remote server
-            "provider": "whisper",
+            # "auto" = best available: whisper.cpp (Vulkan/CUDA/CPU) if it is
+            # built, else faster-whisper (CUDA/CPU). Or pin one explicitly:
+            # "whisper" (faster-whisper) | "whisper_cpp" | "openai" (remote).
+            "provider": "auto",
             "whisper": {
                 # "medium.en" is a good speed/accuracy balance for short words.
                 # Use "large-v3-turbo" for the most accurate (slower) results,
@@ -136,7 +138,7 @@ class STTOpenAI:
 
 @dataclass
 class STTConfig:
-    provider: str = "whisper"  # "whisper" (faster-whisper) | "whisper_cpp" (Vulkan/CUDA/CPU) | "openai"
+    provider: str = "auto"  # "auto" | "whisper" (faster-whisper) | "whisper_cpp" (Vulkan/CUDA/CPU) | "openai"
     whisper: STTWhisper = field(default_factory=STTWhisper)
     whisper_cpp: STTWhisperCpp = field(default_factory=STTWhisperCpp)
     openai: STTOpenAI = field(default_factory=STTOpenAI)
@@ -171,7 +173,7 @@ class AppConfig:
 
     @property
     def stt_configured(self) -> bool:
-        if self.stt.provider in ("whisper", "whisper_cpp"):
+        if self.stt.provider in ("auto", "whisper", "whisper_cpp"):
             return True
         return bool(self.stt.openai.base_url and self.stt.openai.model)
 
