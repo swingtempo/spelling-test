@@ -5,8 +5,12 @@ Used for two things:
 1. **Interpret** -- decide whether the learner spelled / said the word
    correctly, based on the raw speech-to-text transcript.
 2. **Ask** -- answer student questions about a word (definition, part of
-   speech, language of origin, example sentence, or a free-form question),
-   grounded in the curated CSV data.
+   speech, language of origin, example sentence, or a free-form question).
+
+   The four core facts (definition, part of speech, language of origin,
+   example sentence) are ALWAYS served verbatim from the curated CSV --
+   the model never answers them from its own knowledge, not even for
+   free-form questions that ask for those facts.
 
 The model is any OpenAI-compatible ``POST /chat/completions`` server
 (OpenAI, Groq, Mistral, Ollama, vLLM, ...). If no model is configured, the
@@ -203,23 +207,33 @@ Return ONLY this JSON object (no prose, no code fences):
         ``question`` is one of: ``definition``, ``part_of_speech``,
         ``language_of_origin``, ``example_sentence``.
 
-        Part of speech, language of origin and example sentences are served
-        **verbatim from the curated CSV** — the LLM is never allowed to
-        paraphrase them or invent its own example sentences. (``definition``
-        may still be expanded by the LLM.)
+        Every one of these is served **verbatim from the curated CSV** —
+        the model is never allowed to paraphrase, expand, or invent (e.g.
+        its own example sentences or etymologies).
         """
-        if question in ("part_of_speech", "language_of_origin", "example_sentence"):
-            direct = _direct_answer(word, question)
-            if direct:
-                return {"answer": direct, "source": "csv", "question": question}
-        llm = self._chat(self._ask_messages(word, question), temperature=0.4, max_tokens=400)
-        if llm is None:
-            answer = _direct_answer(word, question)
-            return {"answer": answer, "source": "csv", "question": question}
-        return {"answer": llm.strip(), "source": "llm", "question": question}
+        direct = _direct_answer(word, question)
+        if direct:
+            return {"answer": direct, "source": "csv", "question": question}
+        return {
+            "answer": f"I don't have that for \"{word.word}\" yet.",
+            "source": "csv",
+            "question": question,
+        }
 
     def ask_free(self, word: Word, question_text: str) -> Dict[str, Any]:
-        """Answer a free-form question about a word."""
+        """Answer a free-form question about a word.
+
+        If the question asks for one of the core facts (definition, part of
+        speech, language of origin, example sentence), the answer is served
+        **verbatim from the curated CSV** -- the model is not allowed to
+        answer those from its own knowledge. Only genuinely other questions
+        go to the LLM.
+        """
+        kind = _classify_fact_question(question_text)
+        if kind:
+            direct = _direct_answer(word, kind)
+            if direct:
+                return {"answer": direct, "source": "csv", "question": kind, "matched": question_text}
         llm = self._chat(
             self._free_messages(word, question_text), temperature=0.4, max_tokens=500
         )
@@ -234,33 +248,15 @@ Return ONLY this JSON object (no prose, no code fences):
             }
         return {"answer": llm.strip(), "source": "llm", "question": question_text}
 
-    def _ask_messages(self, word: Word, question: str) -> List[Dict]:
-        system = (
-            "You are a helpful, encouraging language coach helping a student master "
-            "spelling-bee words. Answer the specific question asked. Be clear and "
-            "useful; where natural, give one or two short extra example sentences "
-            "using the word. Keep the answer to 2-5 sentences."
-        )
-        user = (
-            f"Word: \"{word.word}\"\n"
-            f"- Part of speech: {word.part_of_speech or 'n/a'}\n"
-            f"- Definition: {word.definition or 'n/a'}\n"
-            f"- Language of origin: {word.language_of_origin or 'n/a'}\n"
-            f"- Example sentence: {word.example_sentence or 'n/a'}\n"
-            f"- Pronunciation: {word.pronunciation or 'n/a'}\n"
-            f"- Homophone: {word.homophone or 'none'}\n\n"
-            f"Question: {_QUESTION_LABEL[question]}"
-        )
-        return [{"role": "system", "content": system}, {"role": "user", "content": user}]
-
     def _free_messages(self, word: Word, question_text: str) -> List[Dict]:
         system = (
             "You are a helpful language coach. Answer the student's question about "
-            "the word, grounded in the data provided but expanded with your own "
-            "knowledge. Keep it to 2-5 sentences and give a short example where it "
-            "helps. When the student asks about the part of speech, the language "
-            "of origin, or an example sentence, use the values given below VERBATIM "
-            "and do not invent your own example sentences."
+            "the word, grounded in the data provided and expanded with your own "
+            "knowledge where the data is silent. Keep it to 2-5 sentences.\n"
+            "HARD RULE: for the definition, part of speech, language of origin, "
+            "or example sentence, you may only quote the values given below "
+            "VERBATIM. Never define the word, give an etymology, or give an "
+            "example sentence from your own knowledge -- only the provided data."
         )
         user = (
             f"Word: \"{word.word}\"\n"
@@ -274,17 +270,38 @@ Return ONLY this JSON object (no prose, no code fences):
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-_QUESTION_LABEL = {
-    "definition": "What does this word mean? Explain it simply.",
-    "part_of_speech": "What part of speech is this word, and how do you use it?",
-    "language_of_origin": "What language does this word come from, and any etymology?",
-    "example_sentence": "Give a clear example sentence (or two) that uses this word well.",
-}
+# Free-form questions that are really asking for one of the core facts.
+# Checked most-specific first; a match means the CSV column is served verbatim
+# instead of the model answering from its own knowledge.
+_FACT_PATTERNS = [
+    ("example_sentence", re.compile(
+        r"\bexample\b|example sentence|in a sentence|sentence using|use it in "
+        r"a sentence|show me a sentence", re.I)),
+    ("language_of_origin", re.compile(
+        r"\borigin(s|al)?\b|etymolog|where does (it|this|the word) come from|"
+        r"what (language|word) (is|does|came)|from what language|language of "
+        r"origin|comes from|derived from|borrowed from", re.I)),
+    ("part_of_speech", re.compile(
+        r"\bpart of speech\b|\b(noun|verb|adjective|adverb)\b|what kind of word|"
+        r"grammatical", re.I)),
+    ("definition", re.compile(
+        r"\bdefinition\b|what does \w+ mean|what's (the|a) definition|\bmean(s|ing)?\b|"
+        r"\bmeaning\b|\bdefine\b", re.I)),
+]
+
+
+def _classify_fact_question(question_text: str) -> Optional[str]:
+    for kind, rx in _FACT_PATTERNS:
+        if rx.search(question_text or ""):
+            return kind
+    return None
 
 
 def _direct_answer(word: Word, question: str) -> str:
     if question == "definition":
-        return f"{word.word}: {word.definition}"
+        # A period (not a colon) — TTS reads a colon awkwardly; a period gives
+        # a natural pause between the word and its definition.
+        return f"Definition of {word.word}... {word.definition}"
     # Verbatim curated values in a short frame sentence (the values themselves
     # are never altered or invented).
     if question == "part_of_speech":

@@ -59,7 +59,6 @@
       <div class="word-actions">
         <button id="listenBtn" class="btn primary">🔊 Listen to the word</button>
         <button id="espeakBtn" class="btn ghost" title="Robotic voice, but espeak's own reading of the word — a second opinion if the main voice got it wrong">🐜 Listen to espeak pronunciation</button>
-        <button id="stopBtn" class="btn ghost" title="Stop any playing audio (Esc)">⏹ Stop</button>
         <button id="revealBtn" class="btn ghost">👁 Reveal spelling</button>
       </div>
     </section>
@@ -72,32 +71,22 @@
         No mic? Type below. I'll give you feedback.</p>
       <div class="record-row">
         <button id="recordBtn" class="btn record-btn">🎙 Talk</button>
-        <div id="recStatus" class="rec-status hidden">
-          <span class="dot"></span><span id="recText">Listening…</span>
-          <div id="levelBar" class="level-bar"><div id="levelFill" class="level-fill"></div></div>
+        <div class="ask-chips" id="askChips">
+          <button class="ask-chip" data-q="definition">📖 Definition</button>
+          <button class="ask-chip" data-q="part_of_speech">🔤 Part of speech</button>
+          <button class="ask-chip" data-q="language_of_origin">🌍 Origin</button>
+          <button class="ask-chip" data-q="example_sentence">💬 Example</button>
         </div>
       </div>
+      <div id="recStatus" class="rec-status hidden">
+        <span class="dot"></span><span id="recText">Listening…</span>
+        <div id="levelBar" class="level-bar"><div id="levelFill" class="level-fill"></div></div>
+      </div>
       <div class="type-row">
-        <input id="typeInput" type="text" autocomplete="off" placeholder="…or type the word / your spelling here" />
-        <button id="typeBtn" class="btn primary small">Check</button>
+        <input id="typeInput" type="text" autocomplete="off" placeholder="Type the word or ask a question" />
+        <button id="typeBtn" class="btn primary small">Send</button>
       </div>
       <div id="answerResult" class="answer-result hidden"></div>
-    </section>
-
-    <!-- Ask -->
-    <section class="panel ask-card">
-      <h2>Learn about the word</h2>
-      <div class="ask-chips" id="askChips">
-        <button class="ask-chip" data-q="definition">📖 Definition</button>
-        <button class="ask-chip" data-q="part_of_speech">🔤 Part of speech</button>
-        <button class="ask-chip" data-q="language_of_origin">🌍 Origin</button>
-        <button class="ask-chip" data-q="example_sentence">💬 Example</button>
-      </div>
-      <div id="askResult" class="ask-result hidden"></div>
-      <div class="free-ask">
-        <input id="freeAskInput" type="text" placeholder="Ask anything about this word… (e.g. “is this a noun?”)" />
-        <button id="freeAskBtn" class="btn primary small">Ask</button>
-      </div>
     </section>
 
     <!-- History -->

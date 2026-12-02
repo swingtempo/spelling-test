@@ -151,7 +151,7 @@ body {
 .record-row { display: flex; align-items: center; gap: 18px; }
 .type-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 .type-row input { flex: 1; }
-.rec-status { display: flex; align-items: center; gap: 10px; color: var(--red); font-weight: 600; }
+.rec-status { display: flex; align-items: center; gap: 10px; color: var(--red); font-weight: 600; margin-top: 10px; }
 .rec-status .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--red); animation: blink 1s infinite; }
 .rec-status .level-bar { width: 110px; height: 6px; background: color-mix(in srgb, var(--red) 18%, transparent);
   border-radius: 4px; overflow: hidden; }
@@ -185,7 +185,7 @@ body {
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---- ask ---- */
-.ask-chips { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.ask-chips { display: flex; gap: 10px; flex-wrap: wrap; }
 .ask-chip {
   border: 1.5px solid var(--line); background: #fff; color: var(--ink);
   padding: 9px 15px; border-radius: 999px; font-size: 13.5px; font-weight: 600;
@@ -193,26 +193,6 @@ body {
 }
 .ask-chip:hover { border-color: var(--accent-2); }
 .ask-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-.ask-result {
-  margin-top: 14px; background: var(--bg); border-radius: 14px; padding: 16px 18px;
-  font-size: 14.5px; line-height: 1.6;
-}
-.ask-result .q { font-size: 12.5px; color: var(--ink-soft); font-weight: 700;
-  text-transform: uppercase; letter-spacing: .04em; margin-bottom: 8px; display: block; }
-.ask-result .src { font-size: 11.5px; color: var(--ink-soft); margin-top: 10px; }
-.ask-result .src.llm { color: var(--accent); }
-.ask-result .ex-play { display: inline-flex; gap: 8px; margin-top: 10px; cursor: pointer; color: var(--accent); font-size: 13px; }
-.ask-result .spoken-only { margin-top: 10px; color: var(--accent); font-size: 14px;
-  background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  border-radius: 10px; padding: 10px 12px; }
-.ask-result .spoken-only b { color: var(--accent); }
-
-.free-ask { display: flex; gap: 10px; margin-top: 14px; }
-.free-ask input {
-  flex: 1; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px;
-  font-size: 14px; font-family: inherit; background: #fff;
-}
-.free-ask input:focus { outline: none; border-color: var(--accent-2); }
 
 /* ---- history ---- */
 .history-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }

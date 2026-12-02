@@ -51,9 +51,14 @@ function stopAudio() {
   if (!audioEl.paused) audioEl.pause();
 }
 
-audioEl.addEventListener("play", () => { $("#stopBtn").disabled = false; });
-audioEl.addEventListener("pause", () => { $("#stopBtn").disabled = true; });
-audioEl.addEventListener("ended", () => { $("#stopBtn").disabled = true; });
+// The Send button doubles as Stop: while audio plays it flips to "⏹ Stop".
+function setSendMode(playing) {
+  const btn = $("#typeBtn");
+  btn.textContent = playing ? "⏹ Stop" : "Send";
+}
+audioEl.addEventListener("play", () => setSendMode(true));
+audioEl.addEventListener("pause", () => setSendMode(false));
+audioEl.addEventListener("ended", () => setSendMode(false));
 
 async function tts(text, voice, provider) {
   const body = { word: "", text, voice: voice || currentVoice() };
@@ -204,7 +209,7 @@ async function toggleRecord() {
   $("#recordBtn").textContent = "⏹ Stop";
   $("#recordBtn").classList.add("recording");
   $("#recStatus").classList.remove("hidden");
-  $("#recText").textContent = "Listening… pause as long as you like; I'll stop when you finish";
+  $("#recText").textContent = "Listening… I'll stop when you finish";
   setAnswerBusy("Listening… talk when you're ready, then just stop talking");
 }
 
@@ -348,25 +353,18 @@ function looksLikeSpelling(t, w) {
   return tokens.length >= 3 && single / tokens.length > 0.6;
 }
 
-/* Answer a question by SPEECH only — the answer text is deliberately NOT shown
-   on screen, so the spelling is never revealed (the user relies on their ears). */
+/* Answer a question by SPEECH only — the answer is TTS-only, nothing is
+   shown on screen, so the spelling is never revealed (the user relies on their ears). */
 async function speakAnswer(q) {
   if (!state.currentWord) return;
   clearAskResult();
-  const el = $("#askResult");
-  el.classList.remove("hidden");
-  const label = Q_LABEL[q] || q.toUpperCase().replace(/_/g, " ");
-  el.innerHTML = `<span class="q">${label}</span><span class="spinner"></span> thinking…`;
   try {
     const res = await api("/api/ask", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ word: state.currentWord.word, question: q }),
     });
-    el.innerHTML = `<span class="q">${label}</span><div class="spoken-only">🔊 <b>Spoken</b> — listen carefully (kept off the screen on purpose)</div>`;
     await tts(res.answer, currentVoice()).then(playBlob).catch(() => {});
-  } catch (e) {
-    el.innerHTML = `<span class="q">${label}</span> ${escapeHtml(e.message)}`;
-  }
+  } catch (_) { /* speech-only: stay silent on failure */ }
 }
 
 /* ---------------------------------------------------------------- quiz mode
@@ -427,23 +425,17 @@ function judgeQuiz(text) {
   tts(msg, currentVoice()).then(playBlob).catch(() => {});
 }
 
-/* Answer a free-form question and speak the answer aloud. */
+/* Answer a free-form question — TTS-only, nothing shown on screen. */
 async function askFreeText(text) {
   if (!text || !state.currentWord) return;
   clearAskResult();
-  const el = $("#askResult");
-  el.classList.remove("hidden");
-  el.innerHTML = `<span class="q">“${escapeHtml(text)}”</span><span class="spinner"></span> thinking…`;
   try {
     const res = await api("/api/ask", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ word: state.currentWord.word, question: "free", question_text: text }),
     });
-    el.innerHTML = `<span class="q">“${escapeHtml(text)}”</span><div class="spoken-only">🔊 <b>Spoken</b> — listen carefully (kept off the screen on purpose)</div>`;
     await tts(res.answer, currentVoice()).then(playBlob).catch(() => {});
-  } catch (e) {
-    el.innerHTML = `<span class="q">“${escapeHtml(text)}”</span> ${escapeHtml(e.message)}`;
-  }
+  } catch (_) { /* speech-only: stay silent on failure */ }
 }
 
 /* Shared verdict pipeline — also used for typed answers (remote, no-mic). */
@@ -478,12 +470,36 @@ async function judgeAnswer(transcript, { label = "Heard", blob = null } = {}) {
   }
 }
 
+/* Classify a line of text (typed or spoken) as an ask request: one of the
+   chip questions, "free" for any other question-like line, or null. */
+function classifyQuestion(t) {
+  if (/\bdefinition\b|what does \w+ mean|what's the definition|the meaning/.test(t)) return "definition";
+  if (/part of speech|\b(noun|verb|adjective|adverb)\b/.test(t)) return "part_of_speech";
+  if (/\borigin\b|etymology|where does it come from|what (language|word) (is|does|came)|from what language|language of origin/.test(t)) return "language_of_origin";
+  if (/\bexample\b|example sentence|sentence using|use it in a sentence|show me a sentence/.test(t)) return "example_sentence";
+  if (/\b(what|why|how|when|where|which|can|could|would|should|is|are|am|was|were|do|does|did|explain|define|meaning|tell me)\b/.test(t)) return "free";
+  return null;
+}
+
 function submitTyped() {
+  // While audio is playing the button is "Stop" — tap it to stop instead of sending.
+  if (!audioEl.paused) { stopAudio(); return; }
   const input = $("#typeInput");
   const text = input.value.trim();
   if (!text) return;
   input.value = "";
   if (state.quiz) { judgeQuiz(text); return; }  // a pending quiz question gets the typed answer
+  // A typed question ("what's the definition", "is this a noun?") routes to the
+  // same TTS-only ask path as voice; everything else is judged as an answer.
+  // Guard: a real question is multi-word or ends in "?" — a single bare word
+  // (even one that matches a keyword, e.g. typing the word "does") stays an answer.
+  const t = text.toLowerCase();
+  const q = classifyQuestion(t);
+  const isQuestion = q && (t.includes("?") || t.split(/\s+/).length >= 2);
+  if (isQuestion && q !== "free") { speakAnswer(q); return; }
+  if (isQuestion && q === "free" && !(state.currentWord && (t.includes(state.currentWord.word) || looksLikeSpelling(t, state.currentWord)))) {
+    askFreeText(text); return;
+  }
   judgeAnswer(text, { label: "Typed" });
 }
 
@@ -531,65 +547,8 @@ function clearAnswerResult() {
 }
 
 /* ------------------------------------------------------------------ ask */
-const Q_LABEL = {
-  definition: "Definition",
-  part_of_speech: "Part of speech",
-  language_of_origin: "Language of origin",
-  example_sentence: "Example sentence",
-};
-
 function clearAskResult() {
-  const el = $("#askResult");
-  el.classList.add("hidden");
-  el.innerHTML = "";
   $$(".ask-chip").forEach((c) => c.classList.remove("active"));
-}
-
-async function askQuestion(q) {
-  $$(".ask-chip").forEach((c) => c.classList.remove("active"));
-  const chip = $(`.ask-chip[data-q="${q}"]`);
-  if (chip) chip.classList.add("active");
-  const el = $("#askResult");
-  el.classList.remove("hidden");
-  el.innerHTML = `<span class="q">${Q_LABEL[q]}</span><span class="spinner"></span> asking…`;
-  try {
-    const res = await api("/api/ask", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ word: state.currentWord.word, question: q }),
-    });
-    renderAsk(el, Q_LABEL[q], res);
-  } catch (e) {
-    el.innerHTML = `<span class="q">${Q_LABEL[q]}</span> ${escapeHtml(e.message)}`;
-  }
-}
-
-function renderAsk(el, label, res) {
-  const isExample = label === "Example sentence";
-  el.innerHTML = `
-    <span class="q">${label}</span>
-    <div>${escapeHtml(res.answer || "—")}</div>
-    ${isExample ? `<div class="ex-play" title="Play the example sentence">🔊 <span>Play this sentence</span></div>` : ""}
-    <div class="src ${res.source === "llm" ? "llm" : ""}">${res.source === "llm" ? "✦ generated by LLM" : "from curated data"}</div>`;
-  if (isExample) el.querySelector(".ex-play").onclick = () => tts(res.answer, currentVoice()).then(playBlob).catch(() => {});
-}
-
-async function askFree() {
-  const input = $("#freeAskInput");
-  const text = input.value.trim();
-  if (!text || !state.currentWord) return;
-  clearAskResult();
-  const el = $("#askResult");
-  el.classList.remove("hidden");
-  el.innerHTML = `<span class="q">Your question</span><span class="spinner"></span> thinking…`;
-  try {
-    const res = await api("/api/ask", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ word: state.currentWord.word, question: "free", question_text: text }),
-    });
-    renderAsk(el, `“${text}”`, res);
-  } catch (e) {
-    el.innerHTML = `<span class="q">Your question</span> ${escapeHtml(e.message)}`;
-  }
 }
 
 /* ------------------------------------------------------------------ history */
@@ -833,17 +792,13 @@ async function init() {
   $("#shuffleBtn").onclick = shuffleWords;
   $("#listenBtn").onclick = listenWord;
   $("#espeakBtn").onclick = listenEspeak;
-  $("#stopBtn").onclick = stopAudio;
   $("#revealBtn").onclick = revealSpelling;
   $("#recordBtn").onclick = toggleRecord;
   $("#typeBtn").onclick = submitTyped;
   $("#typeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitTyped(); });
-  // Definition: print (read). Part of speech / origin / example: speak only,
-  // so the spelling is never shown on screen.
-  const SPEAK_ONLY = new Set(["part_of_speech", "language_of_origin", "example_sentence"]);
-  $$(".ask-chip").forEach((c) => (c.onclick = () => (SPEAK_ONLY.has(c.dataset.q) ? speakAnswer(c.dataset.q) : askQuestion(c.dataset.q))));
-  $("#freeAskBtn").onclick = askFree;
-  $("#freeAskInput").addEventListener("keydown", (e) => { if (e.key === "Enter") askFree(); });
+  // All chips answer by TTS only — nothing is shown on screen, so the
+  // spelling is never revealed (the user relies on their ears).
+  $$(".ask-chip").forEach((c) => (c.onclick = () => speakAnswer(c.dataset.q)));
   $("#configBtn").onclick = openConfig;
   $("#configCancel").onclick = closeConfig;
   $("#configSave").onclick = saveConfig;
