@@ -329,22 +329,48 @@ async function routeVoice(transcript, blob = null) {
     return;
   }
 
-  // 2. If it reads like a question, treat it as one even if it contains the word
-  //    (a pure spelling answer never contains a question word).
+  // 2. An answer: they said the target word, or spelled a run of letters
+  //    (protocol: word, spelling, word). Checked BEFORE the question check, because
+  //    Whisper routinely collapses a run of single letters back into real words
+  //    that happen to be question words ("a r e" -> "are", "w a s" -> "was",
+  //    "i s" -> "is", "d o" -> "do", "c a n" -> "can", "w h a t" -> "what").
+  const isAnswerLike = t.includes(w.word) || looksLikeSpelling(t, w.word);
+  if (isAnswerLike && !readsLikeQuestion(t, w.word)) {
+    await judgeAnswer(transcript, { label: "Heard", blob });
+    return;
+  }
+
+  // 3. If it reads like a question, treat it as one (this also catches real
+  //    questions that happen to mention the target word, e.g. "is vigilant a noun?").
   if (/\b(what|why|how|when|where|which|can|could|would|should|is|are|am|was|were|do|does|did|explain|define|meaning|tell me)\b/.test(t)) {
     await askFreeText(transcript);
     return;
   }
 
-  // 3. An answer: they said the target word, or spelled a run of letters
-  //    (protocol: word, spelling, word).
-  if (t.includes(w.word) || looksLikeSpelling(t, w.word)) {
+  // 4. Spelling-like utterance that still snuck a mangled question word in —
+  //    judge it anyway; it's almost certainly an attempted spelling.
+  if (isAnswerLike) {
     await judgeAnswer(transcript, { label: "Heard", blob });
     return;
   }
 
-  // 4. Anything else is a free-form question — answer it and say it out loud.
+  // 5. Anything else is a free-form question — answer it and say it out loud.
   await askFreeText(transcript);
+}
+
+/* A transcript that contains the target word is a spelling answer UNLESS it
+   reads like a real question: an explicit "?" with other content in it, three
+   or more extra content words (a spelling only adds the word itself, maybe once
+   more), or a distinctive question phrase. Weak single words like
+   is/do/are/was/what alone do NOT count — Whisper routinely folds a run of
+   single letters back into exactly those words, so they must not turn a
+   spelling into a question. */
+function readsLikeQuestion(t, w) {
+  const extras = (t.match(/[a-z']+/g) || []).filter((x) => x !== w);
+  if (/\?/.test(t)) return extras.length >= 1;
+  const contentWords = extras.filter((x) => x.length > 1).length;
+  if (contentWords >= 3) return true;
+  return /\b(what does|what's the|how do you|why|when|where|which|explain|define|tell me|meaning of)\b/.test(t);
 }
 
 /* A pure run of single letters (with or without the word) looks like a spelling. */
@@ -519,6 +545,7 @@ function renderVerdict(wrap, res) {
       </div>
       <p class="verdict-feedback">${escapeHtml(res.feedback || "")}</p>
       ${res.spelled_as ? `<div class="verdict-sub">Spelled as: <b>${escapeHtml(res.spelled_as)}</b></div>` : ""}
+      ${res.answered_question ? `<div class="verdict-sub">Your question: <b>${escapeHtml(res.answered_question)}</b></div>` : ""}
       ${res.issues && res.issues !== "none" ? `<div class="verdict-sub">${escapeHtml(res.issues)}</div>` : ""}
       ${res.heard_as ? `<div class="verdict-sub">Heard as: “${escapeHtml(res.heard_as)}” · confidence ${Math.round((res.confidence || 0) * 100)}% · ${escapeHtml(res.backend)}</div>` : ""}
       <div class="verdict-actions">
@@ -535,6 +562,20 @@ function renderVerdict(wrap, res) {
   v.querySelector("[data-retry]").onclick = () => { clearAnswerResult(); };
   v.querySelector("[data-reveal]").onclick = revealSpelling;
   v.querySelector("[data-next]").onclick = nextWord;
+
+  // Say the win out loud, not just show it: a learner relying on their ears
+  // needs to HEAR that they got it right (the box alone is easy to miss).
+  // If they also asked a question mid-spelling, speak that curated answer in
+  // the SAME utterance (the app has one shared audio element, so two
+  // concurrent play() calls would collide).
+  if (res.correct === true) {
+    const w = state.currentWord;
+    const lines = [`Correct! You spelled ${w ? w.word : "it"} right.`];
+    if (res.answered_question) lines.push(String(res.answered_question));
+    tts(lines.join(" "), currentVoice()).then(playBlob).catch(() => {});
+  } else if (res.answered_question) {
+    tts(String(res.answered_question), currentVoice()).then(playBlob).catch(() => {});
+  }
 }
 
 function setAnswerBusy(text) {

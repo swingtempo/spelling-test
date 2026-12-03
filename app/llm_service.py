@@ -112,16 +112,33 @@ class LLMService:
             "letter by letter, then say the word again. Their full spoken answer was "
             "transcribed by automatic speech recognition, so the transcript may be "
             "imperfect or normalised (individual letters are often collapsed back into "
-            "a word). Focus on judging the spelling they attempted, and reply with a "
-            "single JSON object."
+            "a word).\n"
+            "PRIMARY JOB: judge the spelling they attempted.\n"
+            "Questions: the learner may, while spelling, ask a question about the "
+            "word -- about its definition, part of speech, language of origin, or "
+            "example sentence. If and only if the transcript contains such a clear "
+            "question, answer it in the \"answered_question\" field using the curated "
+            "value for that item VERBATIM. If no such question was asked, set "
+            "\"answered_question\" to null.\n"
+            "NEVER volunteer a definition, part of speech, language of origin, or "
+            "example sentence on your own initiative -- you may share those only in "
+            "direct response to a question the learner actually asked, and never "
+            "combine more than one of them.\n"
+            "Reply with a single JSON object."
         )
         user = f"""Target word: "{word.word}"
 Part of speech: {word.part_of_speech or "n/a"}
 Pronunciation (IPA-ish): {word.pronunciation or "n/a"}
 Known homophone: {word.homophone or "none"}
+Definition (curated -- only for answering if asked, never to volunteer): {word.definition or "n/a"}
+Language of origin (curated -- only for answering if asked, never to volunteer): {word.language_of_origin or "n/a"}
+Example sentence (curated -- only for answering if asked, never to volunteer): {word.example_sentence or "n/a"}
 Learner's full transcribed answer (word, spelling, word): "{transcript or "n/a"}"
 
 Judge whether the spelling they gave is correct for the target word.
+If they also asked a clear question about the definition, part of speech, language
+of origin, or example sentence, put that curated value VERBATIM in
+"answered_question" (otherwise null).
 Return ONLY this JSON object (no prose, no code fences):
 {{
   "correct": <true|false|null if uncertain>,
@@ -129,6 +146,7 @@ Return ONLY this JSON object (no prose, no code fences):
   "heard_as": "<the whole utterance, best effort>",
   "spelled_as": "<the letter sequence they spelled, best effort, e.g. v-i-g-i-l-a-n-t>",
   "issues": "<which letters, if any, were missed/swapped/misheard, or 'none'>",
+  "answered_question": "<the curated value for the one thing they asked about, VERBATIM, or null if they asked nothing>",
   "feedback": "<1-3 warm, specific sentences; always include the correct spelling>"
 }}"""
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -234,9 +252,22 @@ Return ONLY this JSON object (no prose, no code fences):
             self._ask_messages(word, question_text), temperature=0.4, max_tokens=500
         )
         if llm is None:
+            # Structured question keys: serve exactly that column. Anything else
+            # (free text, or a mangled spelling) is NOT answered on a whim.
+            values = {
+                "definition": word.definition,
+                "part_of_speech": word.part_of_speech,
+                "language_of_origin": word.language_of_origin,
+                "example_sentence": word.example_sentence,
+            }
+            if question_text in values and values[question_text]:
+                return {"answer": values[question_text], "source": "csv",
+                       "question": question_text}
             return {
                 "answer": (
-                    f"Definition of {word.word}... {word.definition or 'n/a'}"
+                    f"I didn't quite catch a question. You can ask me for the "
+                    f"definition, part of speech, origin, or an example sentence "
+                    f"for {word.word}."
                 ),
                 "source": "csv",
                 "question": question_text,
@@ -246,20 +277,30 @@ Return ONLY this JSON object (no prose, no code fences):
     def _ask_messages(self, word: Word, question_text: str) -> List[Dict]:
         system = (
             "You are a helpful language coach. A single row of curated data about a "
-            "word is given below, and you must answer the student's question.\n"
+            "word is given below. Answer the student's question -- but only what they "
+            "actually asked.\n"
             "HARD RULES:\n"
-            "1. If the question asks for the definition, the part of speech, the "
+            "1. Answer at most ONE aspect of the word per reply (definition, part of "
+            "speech, language of origin, or example sentence) -- the one they asked "
+            "for. Never combine aspects, and never volunteer unrequested ones.\n"
+            "2. If the question asks for the definition, the part of speech, the "
             "language of origin, or the example sentence, reply with that exact "
             "value VERBATIM and nothing else. Do not rephrase, reword, frame, or "
             "add to it.\n"
-            "2. The provided definition, language of origin, and example sentence are "
+            "3. The provided definition, language of origin, and example sentence are "
             "ONLY for answering a question about that specific item. Never quote, "
             "paraphrase, or reuse them for anything else.\n"
-            "3. Never give a definition, an etymology, a language of origin, or an "
+            "4. Never give a definition, an etymology, a language of origin, or an "
             "example sentence from your own knowledge -- if the data does not "
             "contain it, say you don't have it yet.\n"
-            "4. Keep any answer to 2-5 sentences and answer directly.\n"
-            "5. NO THINKING: do not output any thinking, chain-of-thought, or "
+            "5. If the student's message is NOT a coherent question about the word "
+            "(e.g. it is just the word itself, a run of letters, or garbled speech), "
+            "do NOT volunteer any information. Reply with one short sentence saying "
+            "you didn't catch a question, and that they can ask for the definition, "
+            "part of speech, origin, or an example sentence.\n"
+            "6. Keep any answer to 1-2 sentences, with no preamble, no summary, and "
+            "no extra explanation.\n"
+            "7. NO THINKING: do not output any thinking, chain-of-thought, or "
             "reasoning. Answer immediately and only."
         )
         user = (
